@@ -155,3 +155,14 @@ def test_the_setup_install_still_updates_itself(monkeypatch, tmp_path):
 
 def exe_dir(tmp_path):
     return tmp_path / "app"
+
+
+def test_windows_install_runs_powershell_with_a_hidden_console(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: seen.update(cmd=cmd, **kw))
+    monkeypatch.setattr(updater.sys, "executable", str(tmp_path / "KhmerPDF.exe"))
+    updater.install("windows", tmp_path / "KhmerPDF-Setup-9.9.9.exe")
+    assert seen["cmd"][0] == "powershell.exe"
+    assert seen["creationflags"] & 0x08000000                      # CREATE_NO_WINDOW
+    assert not seen["creationflags"] & 0x00000008                  # never DETACHED_PROCESS: PowerShell quits at once
+    assert "/CURRENTUSER" in seen["cmd"][-1] and "KhmerPDF-Setup-9.9.9.exe" in seen["cmd"][-1]
