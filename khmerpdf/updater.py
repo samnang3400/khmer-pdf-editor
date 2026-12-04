@@ -177,6 +177,12 @@ def _ps(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+# A hidden console for the PowerShell that runs the setup. Not DETACHED_PROCESS: PowerShell started without any
+# console quits at once without running its script, which is why 0.7.4 and 0.7.5 never installed an update.
+CREATE_NO_WINDOW = 0x08000000
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+
+
 def install(kind: str, file: Path) -> None:
     """Starts the install of a verified file. For Windows and the AppImage the app must quit right after;
     the new version starts by itself. For the .deb this waits for the password prompt and apt."""
@@ -192,7 +198,7 @@ def install(kind: str, file: Path) -> None:
                   f"{' -Verb RunAs' if all_users else ''}; "
                   f"if ($p.ExitCode -eq 0) {{ Start-Process -FilePath {_ps(str(app))} }}")
         subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-Command", script],
-                         creationflags=0x00000008 | 0x00000200, close_fds=True)   # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+                         creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, close_fds=True)
     elif kind == "appimage":
         target = Path(os.environ["APPIMAGE"])
         file.chmod(0o755)
