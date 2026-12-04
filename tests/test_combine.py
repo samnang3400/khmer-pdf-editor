@@ -253,7 +253,7 @@ def test_open_and_insert_a_picture(qapp, tmp_path, monkeypatch):
     assert w.path is None and w.dirty and w.doc.page_count == 1
     assert w.tab_bar.tabText(w.tab_bar.currentIndex()) == "• receipt.pdf"
     assert w.untitled == str(tmp_path / "receipt.pdf")         # Save suggests it next to the picture
-    monkeypatch.setattr(A.QFileDialog, "getOpenFileName", lambda *a, **k: (_picture(tmp_path, "more.png"), ""))
+    monkeypatch.setattr(A.QFileDialog, "getOpenFileNames", lambda *a, **k: ([_picture(tmp_path, "more.png")], ""))
     w.insert_from_pdf()
     assert w.doc.page_count == 2
     for _ in range(w.tab_bar.count()):

@@ -64,7 +64,9 @@ Lines written by the app also store their own text, font, size and colour, so ed
   photos come out the right way up. Pictures go on A4 (fitted, centred, the page turned to suit the
   picture), Letter, or a page exactly the picture's size — chosen in the Combine window and remembered.
   JPG and PNG are stored as they are, with no loss of quality. iPhone HEIC photos aren't supported (share
-  them as JPG). **Insert Pages from PDF or Picture** adds a picture as a page in the open document
+  them as JPG). **Insert Pages from PDF or Picture** adds pictures or PDFs to the open document
+- **Picking files**: Open, Insert Pages, Combine's Add Files and Add font file all take several files at once
+  (Ctrl+click or Shift+click). On Linux the desktop's own file picker is used (through the desktop portal)
 - **Organize Pages** (Ctrl+Shift+O): every page as a large picture in a grid, like Acrobat's. Drag pages
   into a new order; select several to rotate, duplicate, extract or delete them (Delete key); insert a
   blank page or another PDF after the selection; the Size slider sets the picture size. Double-click a
@@ -172,9 +174,9 @@ tool that installs MSI files. It installs for all users into `C:\Program Files\K
 Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
 
 ```
-msiexec /i KhmerPDF-0.7.7-x64.msi /qn                     # silent install
-msiexec /i KhmerPDF-0.7.7-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
-msiexec /x KhmerPDF-0.7.7-x64.msi /qn                     # remove
+msiexec /i KhmerPDF-0.7.8-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.8-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /x KhmerPDF-0.7.8-x64.msi /qn                     # remove
 ```
 
 Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
@@ -182,7 +184,7 @@ install updates itself (users usually can't install software): **Check for Updat
 is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
 
 Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
-`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.7` after the PyInstaller build.
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.8` after the PyInstaller build.
 
 ## Building for Linux
 
@@ -206,8 +208,8 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.7      # needs appimagetool on PATH (or APPIMAGETOOL=...)
-installer/linux/build-deb.sh 0.7.7
+installer/linux/build-appimage.sh 0.7.8      # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-deb.sh 0.7.8
 ```
 
 An AppImage only runs on systems with the same or newer glibc as the PC that built it, so build on
