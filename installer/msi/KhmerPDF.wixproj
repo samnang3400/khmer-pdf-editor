@@ -1,0 +1,18 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- Builds KhmerPDF.msi from the PyInstaller folder (dist\KhmerPDF), for deployment
+       (Group Policy, Intune, MeshCentral...). Build:
+         dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.5 -->
+  <PropertyGroup>
+    <OutputName>KhmerPDF</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.0.0</ProductVersion>
+    <AppDir Condition="'$(AppDir)' == ''">$(MSBuildThisFileDirectory)..\..\dist\KhmerPDF\</AppDir>
+    <AppFolder>$([MSBuild]::EnsureTrailingSlash('$(AppDir)'))</AppFolder>
+    <IconFile>$(MSBuildThisFileDirectory)..\..\assets\icon.ico</IconFile>
+    <!-- ICE38/43/57 assume shortcuts are per user; this package is per machine (ALLUSERS=1), so
+         Windows puts them in the all-users Start menu and desktop. ICE60: PyInstaller's
+         versioned data files (not fonts) need no language. -->
+    <SuppressIces>ICE38;ICE43;ICE57;ICE60</SuppressIces>
+    <DefineConstants>ProductVersion=$(ProductVersion);AppDir=$(AppFolder);IconFile=$(IconFile)</DefineConstants>
+  </PropertyGroup>
+</Project>

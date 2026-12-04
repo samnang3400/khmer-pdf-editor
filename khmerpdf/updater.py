@@ -72,12 +72,33 @@ def fetch_latest() -> Release:
 
 # ---------- how this copy was installed ----------
 
+MSI_KEY = r"Software\KhmerPDF Editor"
+
+
+def managed() -> bool:
+    """Installed by IT with the MSI (Group Policy, Intune...): new versions come
+    the same way, so the app doesn't offer or install updates itself. The MSI
+    writes HKLM\\Software\\KhmerPDF Editor: InstalledBy=MSI, InstallDir=<folder>."""
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, MSI_KEY, 0,
+                            winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+            by = str(winreg.QueryValueEx(key, "InstalledBy")[0])
+            folder = str(winreg.QueryValueEx(key, "InstallDir")[0])
+    except OSError:
+        return False
+    # this copy, not another one installed per user with the setup .exe
+    return by.upper() == "MSI" and Path(sys.executable).parent.resolve() == Path(folder).resolve()
+
+
 def install_kind() -> str | None:
     """'windows' (the setup), 'appimage', 'deb', or None when it can't update itself (.tar.gz, source)."""
     if not getattr(sys, "frozen", False):
         return None
     if sys.platform == "win32":
-        return "windows"
+        return None if managed() else "windows"
     if os.environ.get("APPIMAGE"):
         return "appimage"
     if Path(sys.executable).resolve().is_relative_to("/opt/khmerpdf"):

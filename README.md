@@ -69,8 +69,10 @@ Lines written by the app also store their own text, font, size and colour, so ed
   can do with it (edit or remove notes and highlights, replace pictures, page tools…)
 - **Sign**: draw your signature once (it's remembered) or use a picture of it, then click to place it;
   it's a picture you can move and resize. (Not a certificate-based digital signature)
-- **Print** (Ctrl+P) and **Print Preview**: all pages, the current page, a range or the selected pages;
-  landscape pages are turned to fit the paper
+- **Print** (Ctrl+P) with a live **preview** beside the settings: printer, copies, all pages, the current
+  page, the selected pages or a range ("1-3, 5", Khmer digits too), paper size, orientation, fit to paper
+  or actual size, black and white. The preview shows each page on the sheet as it will print (landscape
+  pages are turned to fit the paper); **Properties…** opens the printer's own settings
 - **Legacy fonts → Unicode**: text in Limon (S1, R1, F1…), ABC-TEXT, Truth, Baidok, Khek and FK fonts is
   converted to Unicode Khmer when you edit it; **Convert to Unicode** rewrites all of it in a Unicode
   font, in place, so it can be searched and copied
@@ -151,6 +153,25 @@ pyinstaller --noconfirm khmerpdf.spec
 The installer installs per user (no admin needed), adds Start-menu and optional desktop shortcuts,
 and optionally adds KhmerPDF to *Open with* for PDFs without changing the default PDF app.
 
+## Deploying to many PCs (MSI)
+
+Each Windows release also has `KhmerPDF-<version>-x64.msi`, for Group Policy, Intune, MeshCentral or any
+tool that installs MSI files. It installs for all users into `C:\Program Files\KhmerPDF Editor`, adds the
+Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
+
+```
+msiexec /i KhmerPDF-0.7.5-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.5-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /x KhmerPDF-0.7.5-x64.msi /qn                     # remove
+```
+
+Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
+install updates itself (users usually can't install software): **Check for Updates** says a new version
+is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
+
+Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.5` after the PyInstaller build.
+
 ## Building for Linux
 
 **Automatic (recommended):** push to GitHub. `.github/workflows/build-linux.yml` builds on Ubuntu 22.04
@@ -173,8 +194,8 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.4      # needs appimagetool on PATH (or APPIMAGETOOL=...)
-installer/linux/build-deb.sh 0.7.4
+installer/linux/build-appimage.sh 0.7.5      # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-deb.sh 0.7.5
 ```
 
 An AppImage only runs on systems with the same or newer glibc as the PC that built it, so build on
