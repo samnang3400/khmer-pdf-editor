@@ -1,15 +1,20 @@
-"""Combine PDFs: put several PDF files (or some of their pages) together, in
-the order shown, into one new document."""
+"""Combine files into a PDF: put several PDF files and pictures (or some of
+their pages) together, in the order shown, into one new document. Each
+picture becomes a page."""
 from __future__ import annotations
 
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout, QHeaderView,
-                               QLabel, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
+                               QHeaderView, QLabel, QMessageBox, QPushButton, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout)
 
+from . import images as I
 from .printing import parse_pages
+
+FILTER = f"PDF files and pictures (*.pdf {I.PATTERN});;PDF files (*.pdf);;Pictures ({I.PATTERN})"
 
 ALL = "All"
 FILE, COUNT, USE = range(3)
@@ -26,6 +31,27 @@ def open_pdf(path: str) -> pymupdf.Document:
     if not doc.page_count:
         raise ValueError(f"{Path(path).name} has no pages.")
     return doc
+
+
+def usable(path: str) -> bool:
+    return path.lower().endswith(".pdf") or I.is_picture(path)
+
+
+def picture_page() -> str:
+    """The page size pictures go on (A4, Letter or Picture size), as last chosen."""
+    page = QSettings("KhmerPDF", "KhmerPDF Editor").value("images/page", "A4")
+    return page if page in I.PAGES else "A4"
+
+
+def set_picture_page(page: str):
+    QSettings("KhmerPDF", "KhmerPDF Editor").setValue("images/page", page)
+
+
+def open_source(path: str, page: str | None = None) -> pymupdf.Document:
+    """A PDF, or a picture made into a PDF (a page per picture, on `page`). Raises ValueError."""
+    if I.is_picture(path):
+        return I.to_pdf([path], page or picture_page())
+    return open_pdf(path)
 
 
 def pages_wanted(text: str, count: int, name: str = "") -> list[int]:
@@ -75,7 +101,7 @@ class FileList(QTreeWidget):
         super().editItem(item, USE)
 
     def _files(self, e) -> list[str]:
-        return [u.toLocalFile() for u in e.mimeData().urls() if u.toLocalFile().lower().endswith(".pdf")]
+        return [u.toLocalFile() for u in e.mimeData().urls() if usable(u.toLocalFile())]
 
     def dragEnterEvent(self, e):
         if self._files(e):
@@ -104,10 +130,10 @@ class CombineDialog(QDialog):
 
     def __init__(self, parent=None, start_dir: str = "", current: tuple[pymupdf.Document, str] | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Combine PDFs")
+        self.setWindowTitle("Combine Files into PDF")
         self.resize(640, 420)
         self.start_dir = start_dir
-        self.docs: dict[int, pymupdf.Document] = {}  # id(item) -> its document
+        self.docs: dict[int, pymupdf.Document | list[I.Frame]] = {}  # id(item) -> its document or pictures
         self.result: pymupdf.Document | None = None
 
         self.list = FileList(self)
@@ -129,10 +155,21 @@ class CombineDialog(QDialog):
         row.addWidget(self.list, 1)
         row.addLayout(side)
 
-        hint = QLabel("Files are combined from top to bottom. Drag to change the order, or drop PDF files here. "
+        hint = QLabel("Files are combined from top to bottom; each picture becomes a page. Drag to change the order, "
+                      "or drop PDF files and pictures here. "
                       "To use only some pages of a file, double-click its “Use pages” and type e.g. 1-3, 5.")
         hint.setWordWrap(True)
         self.summary = QLabel()
+        self.page_box = QComboBox()
+        self.page_box.addItems(list(I.PAGES))
+        self.page_box.setCurrentText(picture_page())
+        self.page_box.setToolTip("A4 or Letter: the picture is fitted and centred, the page turned to suit it. "
+                                 "Picture size: the page is exactly as big as the picture.")
+        self.page_row = QHBoxLayout()
+        self.page_label = QLabel("Page size for pictures:")
+        self.page_row.addWidget(self.page_label)
+        self.page_row.addWidget(self.page_box)
+        self.page_row.addStretch()
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.combine_btn = self.buttons.addButton("Combine", QDialogButtonBox.AcceptRole)
         self.buttons.accepted.connect(self.accept)
@@ -141,6 +178,7 @@ class CombineDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addWidget(hint)
         lay.addLayout(row, 1)
+        lay.addLayout(self.page_row)
         lay.addWidget(self.summary)
         lay.addWidget(self.buttons)
 
@@ -152,8 +190,8 @@ class CombineDialog(QDialog):
     def items(self) -> list[QTreeWidgetItem]:
         return [self.list.topLevelItem(i) for i in range(self.list.topLevelItemCount())]
 
-    def _add(self, doc: pymupdf.Document, name: str, path: str):
-        it = QTreeWidgetItem([name, str(doc.page_count), ALL])
+    def _add(self, doc: pymupdf.Document | list[I.Frame], name: str, path: str):
+        it = QTreeWidgetItem([name, str(_count(doc)), ALL])
         it.setToolTip(FILE, path or name)
         it.setData(FILE, Qt.UserRole, path)
         it.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsEditable | Qt.ItemIsDragEnabled)
@@ -165,16 +203,16 @@ class CombineDialog(QDialog):
         problems = []
         for path in paths:
             try:
-                self._add(open_pdf(path), Path(path).name, path)
+                self._add(I.frames(path) if I.is_picture(path) else open_pdf(path), Path(path).name, path)
             except ValueError as exc:
                 problems.append(str(exc))
             self.start_dir = str(Path(path).parent)
         if problems:
-            QMessageBox.warning(self, "Combine PDFs", "\n\n".join(problems))
+            QMessageBox.warning(self, "Combine Files into PDF", "\n\n".join(problems))
         self.update_summary()
 
     def add_dialog(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add PDF files", self.start_dir, "PDF files (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add PDF files or pictures", self.start_dir, FILTER)
         if paths:
             self.add_files(paths)
 
@@ -208,41 +246,59 @@ class CombineDialog(QDialog):
         its = self.items()
         total, bad = 0, False
         for it in its:
-            doc = self.docs[id(it)]
             try:
-                total += len(pages_wanted(it.text(USE), doc.page_count))
+                total += len(pages_wanted(it.text(USE), _count(self.docs[id(it)])))
             except ValueError:
                 bad = True
         if not its:
-            self.summary.setText("Add the PDF files to combine.")
+            self.summary.setText("Add the PDF files and pictures to combine.")
         else:
             self.summary.setText(f"{len(its)} file(s), {total} page(s)"
                                  + (" — check the “Use pages” in red" if bad else ""))
         for it in its:
             try:
-                pages_wanted(it.text(USE), self.docs[id(it)].page_count)
+                pages_wanted(it.text(USE), _count(self.docs[id(it)]))
                 it.setForeground(USE, self.list.palette().text())
             except ValueError:
                 it.setForeground(USE, Qt.red)
         self.combine_btn.setEnabled(bool(its) and not bad and total > 0)
+        pictures = any(isinstance(self.docs[id(it)], list) for it in its)
+        self.page_label.setVisible(pictures)
+        self.page_box.setVisible(pictures)
         self._enable()
 
     # ---- result ------------------------------------------------------------
     def parts(self) -> list[tuple[pymupdf.Document, list[int]]]:
         """Raises ValueError naming the file whose pages can't be read."""
-        return [(self.docs[id(it)], pages_wanted(it.text(USE), self.docs[id(it)].page_count, it.text(FILE)))
-                for it in self.items()]
+        page = self.page_box.currentText()
+        out = []
+        for it in self.items():
+            src = self.docs[id(it)]
+            pages = pages_wanted(it.text(USE), _count(src), it.text(FILE))
+            if isinstance(src, list):  # pictures: only the ones used, on the chosen paper
+                doc = pymupdf.open()
+                for n in pages:
+                    I.add_page(doc, src[n], page)
+                src, pages = doc, list(range(len(pages)))
+            out.append((src, pages))
+        return out
 
     def first_path(self) -> str:
         return next((it.data(FILE, Qt.UserRole) for it in self.items() if it.data(FILE, Qt.UserRole)), "")
 
     def accept(self):
+        if any(isinstance(self.docs[id(it)], list) for it in self.items()):
+            set_picture_page(self.page_box.currentText())
         try:
             self.result = combine(self.parts())
         except ValueError as exc:
-            QMessageBox.information(self, "Combine PDFs", str(exc))
+            QMessageBox.information(self, "Combine Files into PDF", str(exc))
             return
         except Exception as exc:
-            QMessageBox.critical(self, "Combine PDFs", f"Could not combine the files:\n{exc}")
+            QMessageBox.critical(self, "Combine Files into PDF", f"Could not combine the files:\n{exc}")
             return
         super().accept()
+
+
+def _count(src) -> int:
+    return len(src) if isinstance(src, list) else src.page_count

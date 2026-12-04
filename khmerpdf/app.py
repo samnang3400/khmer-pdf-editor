@@ -30,6 +30,7 @@ from .styles import Style, merge as merge_runs, register as register_font
 from . import forms as F
 from . import pages as P
 from . import combine as C
+from . import images as I
 from .annots import Annot
 from .recover import page_rules
 from . import theme as T
@@ -1357,8 +1358,8 @@ class MainWindow(QMainWindow):
         save_btn.setPopupMode(QToolButton.MenuButtonPopup)
         tb.addWidget(save_btn)
         self.print_act = self._act("Print…", self.print_document, "print", QKeySequence.Print, "Print", tb)
-        self.combine_act = self._act("Combine PDFs…", self.combine_pdfs, None, None,
-                                     "Put several PDF files together into one new PDF")
+        self.combine_act = self._act("Combine Files into PDF…", self.combine_pdfs, None, None,
+                                     "Put several PDF files and pictures together into one new PDF")
         self.preview_act = self._act("Print Preview…", self.print_preview, None, None, "See the pages before printing")
         tb.addSeparator()
         self.undo_act = self._act("Undo", self.undo, "undo", QKeySequence.Undo, tb=tb)
@@ -1542,8 +1543,8 @@ class MainWindow(QMainWindow):
         # page operations (Pages menu, and right-click on the page list)
         self.page_acts = [
             a("Insert Blank Page", self.insert_blank_page, "pageadd", None, "Add an empty page after this one"),
-            a("Insert Pages from PDF…", self.insert_from_pdf, None, None,
-              "Merge: add the pages of another PDF after this page"),
+            a("Insert Pages from PDF or Picture…", self.insert_from_pdf, None, None,
+              "Merge: add the pages of another PDF, or a picture as a page, after this page"),
             a("Extract Pages…", self.extract_pages, None, None, "Split: save some pages as a new PDF"),
             a("Duplicate Page", self.duplicate_pages, None, "Ctrl+Shift+D", "Copy the selected pages"),
             None,
@@ -1798,15 +1799,13 @@ class MainWindow(QMainWindow):
         if not self.doc:
             return
         start = str(Path(self.path).parent) if self.path else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Insert pages from PDF", start, "PDF files (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(self, "Insert pages from a PDF or picture", start, C.FILTER)
         if not path:
             return
         try:
-            src = pymupdf.open(stream=Path(path).read_bytes(), filetype="pdf")
-            if src.needs_pass:
-                raise ValueError("Password-protected PDFs are not supported yet.")
-        except Exception as exc:
-            QMessageBox.warning(self, APP_NAME, f"Could not open the file:\n{exc}")
+            src = C.open_source(path)
+        except ValueError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
             return
         at = self.page_no + 1
         self._page_op(lambda d: P.insert_pdf(d, src, at), f"Added {src.page_count} page(s) from {Path(path).name}",
@@ -2026,12 +2025,16 @@ class MainWindow(QMainWindow):
     def open_dialog(self):
         self._close_inline(save=True)
         start = str(Path(self._recent()[0]).parent) if self._recent() else ""
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open PDF", start, "PDF files (*.pdf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open PDF or picture", start, C.FILTER)
         for path in paths:
             self.open_file(path)
 
     def open_file(self, path: str):
-        """Open `path` in a new tab (or switch to its tab if it is already open)."""
+        """Open `path` in a new tab (or switch to its tab if it is already open). A picture
+        becomes a new, unsaved PDF with it as the page."""
+        if I.is_picture(path):
+            self.open_picture(path)
+            return
         for i in range(self.tab_bar.count()):
             st = self._tabs.get(self.tab_bar.tabData(i), {})
             other = self.path if self.tab_bar.tabData(i) == self._tab_id else st.get("path")
@@ -2076,8 +2079,18 @@ class MainWindow(QMainWindow):
         self._show_doc()
         self._update_title()
 
+    def open_picture(self, path: str):
+        try:
+            doc = I.to_pdf([path], C.picture_page())
+        except ValueError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        self._new_tab(doc, None, str(Path(path).with_suffix(".pdf")))
+        self.statusBar().showMessage(f"{Path(path).name} is now a PDF ({C.picture_page()}) — Save to keep it "
+                                     "(Ctrl+S). To combine several pictures: File → Combine Files into PDF", 10000)
+
     def combine_pdfs(self):
-        """Combine PDFs…: several files (the open one first, if any) into a new document in its own tab."""
+        """Combine Files into PDF…: several PDFs and pictures (the open one first, if any) into a new document in its own tab."""
         self._close_inline(save=True)
         current = None
         if self.doc:
@@ -3168,12 +3181,12 @@ class MainWindow(QMainWindow):
         e.accept()
 
     def dragEnterEvent(self, e):
-        if any(u.toLocalFile().lower().endswith(".pdf") for u in e.mimeData().urls()):
+        if any(C.usable(u.toLocalFile()) for u in e.mimeData().urls()):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
         for u in e.mimeData().urls():
-            if u.toLocalFile().lower().endswith(".pdf"):
+            if C.usable(u.toLocalFile()):
                 self.open_file(u.toLocalFile())
 
 
