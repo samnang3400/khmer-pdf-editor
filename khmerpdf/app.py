@@ -1556,6 +1556,9 @@ class MainWindow(QMainWindow):
         self.auto_update_act = a("Check for Updates Automatically", lambda on: self.settings.setValue("update/auto", on),
                                  checkable=True)
         self.auto_update_act.setChecked(self.settings.value("update/auto", True, type=bool))
+        if updater.managed():  # updates come from IT
+            self.auto_update_act.setChecked(False)
+            self.auto_update_act.setEnabled(False)
         self.quit_act = a("Quit", self.close, None, QKeySequence.Quit)
         self.close_tab_act = a("Close", lambda: self.close_tab(self.tab_bar.currentIndex()), None,
                                QKeySequence.Close, "Close this document")
@@ -1614,6 +1617,8 @@ class MainWindow(QMainWindow):
     # ---- updates (GitHub Releases) ------------------------------------------
     def _auto_check_updates(self):
         """At most once a day, if the user hasn't turned it off. Says nothing unless there's a new version."""
+        if updater.managed():
+            return  # installed by IT (MSI): they deploy new versions
         if self.auto_update_act.isChecked() and time.time() - float(self.settings.value("update/last_check", 0) or 0) >= 86400:
             self.check_updates(quiet=True)
 
@@ -1637,6 +1642,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.information(self, "Check for Updates", f"You have the latest version ({__version__}).")
             return
         if quiet and self.settings.value("update/skip") == release.version:
+            return
+        if updater.managed():
+            QMessageBox.information(self, "Check for Updates",
+                                    f"{APP_NAME} {release.version} is available. You have {__version__}.\n\n"
+                                    "This copy was installed by your IT department, which updates it.")
             return
         kind = updater.install_kind()
         box = QMessageBox(self)

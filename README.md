@@ -153,6 +153,25 @@ pyinstaller --noconfirm khmerpdf.spec
 The installer installs per user (no admin needed), adds Start-menu and optional desktop shortcuts,
 and optionally adds KhmerPDF to *Open with* for PDFs without changing the default PDF app.
 
+## Deploying to many PCs (MSI)
+
+Each Windows release also has `KhmerPDF-<version>-x64.msi`, for Group Policy, Intune, MeshCentral or any
+tool that installs MSI files. It installs for all users into `C:\Program Files\KhmerPDF Editor`, adds the
+Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
+
+```
+msiexec /i KhmerPDF-0.7.5-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.5-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /x KhmerPDF-0.7.5-x64.msi /qn                     # remove
+```
+
+Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
+install updates itself (users usually can't install software): **Check for Updates** says a new version
+is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
+
+Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.5` after the PyInstaller build.
+
 ## Building for Linux
 
 **Automatic (recommended):** push to GitHub. `.github/workflows/build-linux.yml` builds on Ubuntu 22.04

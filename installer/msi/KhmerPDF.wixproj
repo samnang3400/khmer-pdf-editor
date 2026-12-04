@@ -1,0 +1,14 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!-- Builds KhmerPDF.msi from the PyInstaller folder (dist\KhmerPDF), for deployment
+       (Group Policy, Intune, MeshCentral...). Build:
+         dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.5 -->
+  <PropertyGroup>
+    <OutputName>KhmerPDF</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">0.0.0</ProductVersion>
+    <AppDir Condition="'$(AppDir)' == ''">$(MSBuildThisFileDirectory)..\..\dist\KhmerPDF\</AppDir>
+    <AppFolder>$([MSBuild]::EnsureTrailingSlash('$(AppDir)'))</AppFolder>
+    <IconFile>$(MSBuildThisFileDirectory)..\..\assets\icon.ico</IconFile>
+    <DefineConstants>ProductVersion=$(ProductVersion);AppDir=$(AppFolder);IconFile=$(IconFile)</DefineConstants>
+  </PropertyGroup>
+</Project>

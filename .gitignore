@@ -6,3 +6,7 @@ dist/
 .pytest_cache/
 *.egg-info/
 build-deps/
+
+# WiX build output
+installer/msi/bin/
+installer/msi/obj/

@@ -1,5 +1,6 @@
 """The updater's logic, with GitHub replaced by fake responses (no network)."""
 import hashlib
+import sys
 import io
 import json
 
@@ -110,3 +111,47 @@ def test_cancelled_download_leaves_nothing(monkeypatch, tmp_path):
     with pytest.raises(UpdateError, match="cancelled"):
         updater.download("https://example/f", dest, progress=lambda done, total: False)
     assert not dest.exists()
+
+
+def _fake_windows(monkeypatch, tmp_path, values):
+    """A frozen Windows copy at tmp_path/app/KhmerPDF.exe, with these HKLM values."""
+    import types
+    exe = tmp_path / "app" / "KhmerPDF.exe"
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    reg = types.SimpleNamespace(HKEY_LOCAL_MACHINE=1, KEY_READ=1, KEY_WOW64_64KEY=2)
+
+    class Key:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def open_key(*a):
+        if values is None:
+            raise OSError("no key")
+        return Key()
+
+    def query(_key, name):
+        if name not in values:
+            raise OSError(name)
+        return values[name], 1
+    reg.OpenKey, reg.QueryValueEx = open_key, query
+    monkeypatch.setitem(sys.modules, "winreg", reg)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    return exe
+
+
+def test_an_msi_install_leaves_updates_to_it(monkeypatch, tmp_path):
+    _fake_windows(monkeypatch, tmp_path, {"InstalledBy": "MSI", "InstallDir": str(exe_dir(tmp_path))})
+    assert updater.managed() and updater.install_kind() is None
+
+
+def test_the_setup_install_still_updates_itself(monkeypatch, tmp_path):
+    _fake_windows(monkeypatch, tmp_path, None)                              # no MSI key
+    assert not updater.managed() and updater.install_kind() == "windows"
+    _fake_windows(monkeypatch, tmp_path, {"InstalledBy": "MSI", "InstallDir": str(tmp_path / "elsewhere")})
+    assert not updater.managed()        # the MSI installed another copy; this one is the user's own
+
+
+def exe_dir(tmp_path):
+    return tmp_path / "app"

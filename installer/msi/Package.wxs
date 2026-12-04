@@ -1,0 +1,69 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!-- KhmerPDF Editor for all users, for deployment. Each release's MSI upgrades the one
+       before it (same UpgradeCode: never change it). Options at install time:
+         msiexec /i KhmerPDF-0.7.5-x64.msi /qn DESKTOPSHORTCUT=0
+       The app sees it was installed this way (HKLM\Software\KhmerPDF Editor, InstalledBy=MSI)
+       and leaves updates to the next MSI instead of offering them to the user. -->
+  <Package Name="KhmerPDF Editor"
+           Manufacturer="Footprints International School"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="111ca5c3-145e-4435-b711-bbca599a34ab"
+           Scope="perMachine">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of KhmerPDF Editor is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="KhmerPDF.ico" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="KhmerPDF.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/samnang3400/khmer-pdf-editor" />
+    <Property Id="DESKTOPSHORTCUT" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="KhmerPDF Editor" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="KhmerPDF Editor">
+      <Files Directory="INSTALLFOLDER" Include="$(var.AppDir)**" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="Registration" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="7d2c4c6e-3f0b-4a8e-9a51-6f1d2b9e4c11">
+        <Shortcut Id="StartMenuLink" Name="KhmerPDF Editor" Description="Edit PDFs with Khmer text"
+                  Target="[INSTALLFOLDER]KhmerPDF.exe" WorkingDirectory="INSTALLFOLDER" Icon="KhmerPDF.ico" />
+        <RegistryValue Root="HKLM" Key="Software\KhmerPDF Editor" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut" Guid="b4e8f0a2-6c1d-4f3e-8b27-0d9a5c3e7f42" Condition="DESKTOPSHORTCUT = 1">
+        <Shortcut Id="DesktopLink" Name="KhmerPDF Editor" Description="Edit PDFs with Khmer text"
+                  Target="[INSTALLFOLDER]KhmerPDF.exe" WorkingDirectory="INSTALLFOLDER" Icon="KhmerPDF.ico" />
+        <RegistryValue Root="HKLM" Key="Software\KhmerPDF Editor" Name="DesktopShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- "Open with" for PDFs, without taking over the default PDF app; and the marker the
+         app reads to know updates come from IT -->
+    <Component Id="Registration" Directory="INSTALLFOLDER" Guid="e1a7c3d9-2b4f-4c6a-8e05-3f9b7d1c2a63">
+      <RegistryValue Root="HKLM" Key="Software\KhmerPDF Editor" Name="InstalledBy" Type="string"
+                     Value="MSI" KeyPath="yes" />
+      <RegistryValue Root="HKLM" Key="Software\KhmerPDF Editor" Name="InstallDir" Type="string"
+                     Value="[INSTALLFOLDER]" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\KhmerPDF.Document" Type="string" Value="PDF Document" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\KhmerPDF.Document\DefaultIcon" Type="string"
+                     Value="[INSTALLFOLDER]KhmerPDF.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\KhmerPDF.Document\shell\open\command" Type="string"
+                     Value="&quot;[INSTALLFOLDER]KhmerPDF.exe&quot; &quot;%1&quot;" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KhmerPDF.Document"
+                     Type="string" Value="" />
+    </Component>
+  </Fragment>
+</Wix>

@@ -66,6 +66,16 @@ jobs:
           }
           iscc /DAppVersion=${{ steps.ver.outputs.version }} installer\khmerpdf.iss
 
+      # The same app as an MSI, for deployment (Group Policy, Intune, MeshCentral): all users,
+      # upgrades the previous MSI, no self-update in the app (see installer/msi/Package.wxs)
+      - name: Build MSI (WiX)
+        shell: pwsh
+        run: |
+          dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=${{ steps.ver.outputs.version }} -p:AppDir="$PWD\dist\KhmerPDF"
+          if ($LASTEXITCODE) { throw "MSI build failed" }
+          $msi = Get-ChildItem installer\msi\bin -Recurse -Filter KhmerPDF.msi | Select-Object -First 1
+          Copy-Item $msi.FullName "dist\KhmerPDF-${{ steps.ver.outputs.version }}-x64.msi"
+
       # Only for runs started by hand (Actions > Run workflow): pushes and PRs just check the
       # build, and tagged versions are kept on the Releases page. Artifacts count against the
       # account's storage quota (shared by every repo), so a full quota must not fail the build.
@@ -74,15 +84,17 @@ jobs:
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
-          name: KhmerPDF-Setup-${{ steps.ver.outputs.version }}
+          name: KhmerPDF-${{ steps.ver.outputs.version }}-windows
           retention-days: 3
-          path: dist/KhmerPDF-Setup-*.exe
+          path: |
+            dist/KhmerPDF-Setup-*.exe
+            dist/KhmerPDF-*-x64.msi
 
       # The app's updater checks the downloaded installer against this before running it
       - name: Checksums
         shell: pwsh
         run: |
-          Get-ChildItem dist\KhmerPDF-Setup-*.exe | Get-FileHash -Algorithm SHA256 |
+          Get-ChildItem dist\KhmerPDF-Setup-*.exe, dist\KhmerPDF-*-x64.msi | Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "{0}  {1}" -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } |
             Set-Content -Encoding ascii dist\SHA256SUMS-windows.txt
           Get-Content dist\SHA256SUMS-windows.txt
@@ -93,4 +105,5 @@ jobs:
         with:
           files: |
             dist/KhmerPDF-Setup-*.exe
+            dist/KhmerPDF-*-x64.msi
             dist/SHA256SUMS-windows.txt
