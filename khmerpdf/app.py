@@ -1853,89 +1853,26 @@ class MainWindow(QMainWindow):
 
     # ---- printing -----------------------------------------------------------
     def print_document(self):
+        """Print, with a preview of the paper beside the settings."""
         if not self.doc:
             return
-        from PySide6.QtPrintSupport import QAbstractPrintDialog, QPrintDialog, QPrinter
+        from .printing import PrintDialog
         self._close_inline(save=True)
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        printer.setDocName(Path(self.path).name if self.path else APP_NAME)
-        dlg = QPrintDialog(printer, self)
-        dlg.setMinMax(1, self.doc.page_count)
-        opts = QAbstractPrintDialog.PrintDialogOption
-        dlg.setOption(opts.PrintPageRange, True)
-        dlg.setOption(opts.PrintCurrentPage, True)
-        dlg.setOption(opts.PrintSelection, len(self._selected_pages()) > 1)
+        dlg = PrintDialog(self.doc, self.page_no, self._selected_pages(), self,
+                          doc_name=Path(self.path).name if self.path else APP_NAME)
         if dlg.exec() != QDialog.Accepted:
             return
-        pages = self._pages_to_print(printer)
-        if self.paint_pages(printer, pages):
-            self.statusBar().showMessage(f"Sent {len(pages)} page(s) to the printer", 5000)
+        sent = dlg.print_now(self)
+        if sent:
+            self.statusBar().showMessage(f"Sent {sent} page(s) to the printer", 5000)
 
     def print_preview(self):
-        if not self.doc:
-            return
-        from PySide6.QtPrintSupport import QPrinter, QPrintPreviewDialog
-        self._close_inline(save=True)
-        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-        dlg = QPrintPreviewDialog(printer, self)
-        dlg.setWindowTitle(f"Print Preview — {APP_NAME}")
-        dlg.paintRequested.connect(lambda pr: self.paint_pages(pr, self._pages_to_print(pr), progress=False))
-        dlg.resize(1000, 800)
-        dlg.exec()
-
-    def _pages_to_print(self, printer) -> list[int]:
-        from PySide6.QtPrintSupport import QPrinter
-        n = self.doc.page_count
-        mode = printer.printRange()
-        if mode == QPrinter.PrintRange.CurrentPage:
-            return [self.page_no]
-        if mode == QPrinter.PrintRange.Selection:
-            return self._selected_pages()
-        if mode == QPrinter.PrintRange.PageRange and printer.fromPage() > 0:
-            return list(range(printer.fromPage() - 1, min(printer.toPage(), n)))
-        return list(range(n))
+        self.print_document()  # the print dialog shows the preview
 
     def paint_pages(self, printer, pages: list[int], progress: bool = True) -> bool:
-        """Draw pages onto a printer (or preview): each rendered at the printer's
-        resolution (at most 300 dpi), fitted to the paper, turned to match the
-        paper's orientation."""
-        painter = QPainter()
-        if not painter.begin(printer):
-            QMessageBox.critical(self, APP_NAME, "Could not start printing.")
-            return False
-        dpi = min(printer.resolution(), 300)
-        box = None
-        if progress and len(pages) > 2:
-            box = QProgressDialog("Printing…", "Cancel", 0, len(pages), self)
-            box.setWindowModality(Qt.WindowModal)
-            box.setMinimumDuration(400)
-        try:
-            for i, n in enumerate(pages):
-                if box:
-                    box.setValue(i)
-                    if box.wasCanceled():
-                        break
-                if i:
-                    printer.newPage()
-                pix = self.doc[n].get_pixmap(dpi=dpi, alpha=False)
-                img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-                area = QRectF(painter.viewport())
-                if (img.width() > img.height()) != (area.width() > area.height()):
-                    img = img.transformed(QTransform().rotate(90))  # landscape page on portrait paper
-                k = min(area.width() / img.width(), area.height() / img.height())
-                w, h = img.width() * k, img.height() * k
-                painter.save()
-                painter.resetTransform()
-                painter.setViewport(painter.viewport())
-                painter.setWindow(painter.viewport())
-                painter.drawImage(QRectF(area.x() + (area.width() - w) / 2, area.y() + (area.height() - h) / 2, w, h),
-                                  img)
-                painter.restore()
-        finally:
-            painter.end()
-            if box:
-                box.close()
-        return True
+        """Draw pages onto a printer, fitted to the paper (see printing.paint)."""
+        from .printing import paint
+        return paint(printer, self.doc, pages, parent=self, progress=progress)
 
     def apply_theme(self, t: T.Theme):
         self.theme = t
