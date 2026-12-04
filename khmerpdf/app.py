@@ -29,6 +29,7 @@ from . import marks as M
 from .styles import Style, merge as merge_runs, register as register_font
 from . import forms as F
 from . import pages as P
+from . import combine as C
 from .annots import Annot
 from .recover import page_rules
 from . import theme as T
@@ -64,7 +65,8 @@ RECENT_MAX = 8
 THUMB_W = 112
 WHEEL_FLIP = 120  # wheel movement past the end of a page that turns to the next one (one notch)
 # what each open document (tab) keeps of its own
-DOC_STATE = ("doc", "path", "page_no", "zoom", "undo_stack", "redo_stack", "dirty", "search_hits", "_dismissed")
+DOC_STATE = ("doc", "path", "page_no", "zoom", "undo_stack", "redo_stack", "dirty", "search_hits", "_dismissed",
+             "untitled")
 
 
 def resource_path(*parts: str) -> Path:
@@ -1201,6 +1203,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("KhmerPDF", APP_NAME)
         self.doc: pymupdf.Document | None = None
         self.path: str | None = None
+        self.untitled = ""  # a new document that hasn't been saved yet: where Save suggests saving it
         self.page_no = 0
         self.zoom = 1.0
         self.undo_stack: list[tuple[bytes, int]] = []
@@ -1354,6 +1357,8 @@ class MainWindow(QMainWindow):
         save_btn.setPopupMode(QToolButton.MenuButtonPopup)
         tb.addWidget(save_btn)
         self.print_act = self._act("Print…", self.print_document, "print", QKeySequence.Print, "Print", tb)
+        self.combine_act = self._act("Combine PDFs…", self.combine_pdfs, None, None,
+                                     "Put several PDF files together into one new PDF")
         self.preview_act = self._act("Print Preview…", self.print_preview, None, None, "See the pages before printing")
         tb.addSeparator()
         self.undo_act = self._act("Undo", self.undo, "undo", QKeySequence.Undo, tb=tb)
@@ -1585,7 +1590,7 @@ class MainWindow(QMainWindow):
 
         self.recent_menu = QMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
-        menu("&File", [self.open_act, self.recent_menu, None, self.save_act, self.save_as_act, None,
+        menu("&File", [self.open_act, self.recent_menu, self.combine_act, None, self.save_act, self.save_as_act, None,
                        self.print_act, self.preview_act, None, self.close_tab_act, self.quit_act])
         menu("&Edit", [self.undo_act, self.redo_act, None, self.find_act, self.delete_act, self.replace_img_act])
         menu("&View", [self.sidebar_act, None, self.zoom_in_act, self.zoom_out_act, self.zoom_100_act,
@@ -2042,15 +2047,19 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not open the file:\n{exc}")
             return
+        self._add_recent(path)
+        self._new_tab(doc, path)
+
+    def _new_tab(self, doc: pymupdf.Document, path: str | None, untitled: str = ""):
+        """Show `doc` in a new tab. With no `path` it is a new, unsaved document; Save suggests `untitled`."""
         self._close_inline(save=True)
         self._stash()
-        self.doc, self.path, self.page_no = doc, path, 0
+        self.doc, self.path, self.page_no, self.untitled = doc, path, 0, untitled
         self.undo_stack, self.redo_stack = [], []
-        self.dirty = False
+        self.dirty = not path
         self.search_hits = []
         self._dismissed = set()
         self._doc_controls(True)
-        self._add_recent(path)
         # start at 100%, or narrower if the page wouldn't fit
         self.zoom = 1.0
         vw = self.scroll.viewport().width() - 64
@@ -2059,12 +2068,27 @@ class MainWindow(QMainWindow):
             self.zoom = max(vw / pw, 0.25)
         self._tab_id, self._next_tab = self._next_tab, self._next_tab + 1
         self.tab_bar.blockSignals(True)
-        i = self.tab_bar.addTab(Path(path).name)
+        i = self.tab_bar.addTab(Path(path or untitled).name)
         self.tab_bar.setTabData(i, self._tab_id)
         self.tab_bar.setTabButton(i, QTabBar.RightSide, self._tab_close_button())
         self.tab_bar.setCurrentIndex(i)
         self.tab_bar.blockSignals(False)
         self._show_doc()
+        self._update_title()
+
+    def combine_pdfs(self):
+        """Combine PDFs…: several files (the open one first, if any) into a new document in its own tab."""
+        self._close_inline(save=True)
+        current = None
+        if self.doc:
+            current = (self.doc, Path(self.path or self.untitled).name if self.path or self.untitled else "This document")
+        start = str(Path(self.path).parent) if self.path else ""
+        dlg = C.CombineDialog(self, start, current)
+        if dlg.exec() != QDialog.Accepted or dlg.result is None:
+            return
+        first = dlg.first_path() or self.path
+        self._new_tab(dlg.result, None, str(Path(first).with_name("Combined.pdf")) if first else "Combined.pdf")
+        self.statusBar().showMessage(f"Combined {dlg.result.page_count} page(s) — Save to keep it (Ctrl+S)", 8000)
 
     # ---- tabs -----------------------------------------------------------
     def _stash(self):
@@ -3088,7 +3112,7 @@ class MainWindow(QMainWindow):
     def save_as(self):
         if not self.doc:
             return False
-        start = self.path or "document.pdf"
+        start = self.path or self.untitled or "document.pdf"
         path, _ = QFileDialog.getSaveFileName(self, "Save PDF", start, "PDF files (*.pdf)")
         if not path:
             return False
@@ -3115,7 +3139,7 @@ class MainWindow(QMainWindow):
     def _confirm_discard(self) -> bool:
         if not self.dirty:
             return True
-        name = Path(self.path).name if self.path else "this document"
+        name = Path(self.path or self.untitled).name if self.path or self.untitled else "this document"
         r = QMessageBox.question(self, APP_NAME, f"Save changes to “{name}”?",
                                  QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
         if r == QMessageBox.Save:
@@ -3123,7 +3147,7 @@ class MainWindow(QMainWindow):
         return r == QMessageBox.Discard
 
     def _update_title(self):
-        name = Path(self.path).name if self.path else "No document"
+        name = Path(self.path or self.untitled).name if self.doc and (self.path or self.untitled) else "No document"
         self.setWindowTitle(f"{'• ' if self.dirty else ''}{name} — {APP_NAME} {__version__}")
         i = self.tab_bar.currentIndex()
         if self.doc and i >= 0:
