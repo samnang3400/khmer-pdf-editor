@@ -1,5 +1,6 @@
 """In-place editing, driven through the real window with simulated input."""
 import os
+from pathlib import Path
 
 import pymupdf
 import pytest
@@ -355,7 +356,7 @@ def test_merge_and_extract(pages_win, tmp_path, monkeypatch):
     w = pages_win
     other = tmp_path / "other.pdf"
     _doc(2).save(other)
-    monkeypatch.setattr(A.QFileDialog, "getOpenFileName", lambda *a, **k: (str(other), ""))
+    monkeypatch.setattr(A.QFileDialog, "getOpenFileNames", lambda *a, **k: ([str(other)], ""))
     w.insert_from_pdf()                  # after page 1
     assert w.doc.page_count == 6 and _page_labels(w)[1:3] == ["ទំព័រ 1", "ទំព័រ 2"]
     out = tmp_path / "part.pdf"
@@ -769,3 +770,44 @@ def test_a_bold_font_file_shows_bold_and_saves_without_extra_bold(qapp, tmp_path
     finally:
         w.dirty = False
         w.close()
+
+
+def test_insert_several_files_in_the_order_picked(pages_win, tmp_path, monkeypatch):
+    from tests.test_pages import _doc
+    w = pages_win
+    a, b, bad = tmp_path / "a.pdf", tmp_path / "b.pdf", tmp_path / "bad.pdf"
+    _doc(1).save(a)
+    _doc(2).save(b)
+    bad.write_bytes(b"nope")
+    warned = []
+    monkeypatch.setattr(A.QMessageBox, "warning", lambda *x: warned.append(x[2]))
+    monkeypatch.setattr(A.QFileDialog, "getOpenFileNames", lambda *x, **k: ([str(b), str(bad), str(a)], ""))
+    w.insert_from_pdf()                  # after page 1: b's 2 pages, then a's page; bad.pdf is reported
+    assert _page_labels(w) == ["ទំព័រ 1", "ទំព័រ 1", "ទំព័រ 2", "ទំព័រ 1", "ទំព័រ 2", "ទំព័រ 3", "ទំព័រ 4"]
+    assert "bad.pdf" in warned[0]
+    w.undo()                             # one step
+    assert w.doc.page_count == 4
+
+
+def test_add_several_fonts_at_once(win, monkeypatch):
+    w = win
+    fonts = sorted((Path(A.__file__).parent / "fonts" / "extra").glob("*.ttf"))[:2]
+    monkeypatch.setattr(A.QFileDialog, "getOpenFileNames", lambda *x, **k: ([str(f) for f in fonts], ""))
+    before = w.font_box.count()
+    w._font_changed("Add font file…")
+    assert w.font_box.count() == before + 2
+    assert w.cur_font == w.font_box.currentText()
+
+
+def test_linux_uses_the_desktop_file_picker(monkeypatch):
+    monkeypatch.setattr(A.sys, "platform", "linux")
+    monkeypatch.delenv("QT_QPA_PLATFORMTHEME", raising=False)
+    A.use_desktop_file_picker()
+    assert os.environ["QT_QPA_PLATFORMTHEME"] == "xdgdesktopportal"
+    monkeypatch.setenv("QT_QPA_PLATFORMTHEME", "gtk3")   # the user's own choice wins
+    A.use_desktop_file_picker()
+    assert os.environ["QT_QPA_PLATFORMTHEME"] == "gtk3"
+    monkeypatch.setattr(A.sys, "platform", "win32")
+    monkeypatch.delenv("QT_QPA_PLATFORMTHEME")
+    A.use_desktop_file_picker()
+    assert "QT_QPA_PLATFORMTHEME" not in os.environ

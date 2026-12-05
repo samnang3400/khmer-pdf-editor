@@ -30,6 +30,7 @@ from .styles import Style, merge as merge_runs, register as register_font
 from . import forms as F
 from . import pages as P
 from . import combine as C
+from . import gather as G
 from . import images as I
 from .annots import Annot
 from .recover import page_rules
@@ -1799,17 +1800,29 @@ class MainWindow(QMainWindow):
         if not self.doc:
             return
         start = str(Path(self.path).parent) if self.path else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Insert pages from a PDF or picture", start, C.FILTER)
-        if not path:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Insert pages from PDFs or pictures (Ctrl+click to pick several)",
+                                                start, C.FILTER)
+        if not paths:
             return
-        try:
-            src = C.open_source(path)
-        except ValueError as exc:
-            QMessageBox.warning(self, APP_NAME, str(exc))
+        srcs, problems = [], []
+        for path in paths:  # in the order picked
+            try:
+                srcs.append(C.open_source(path))
+            except ValueError as exc:
+                problems.append(str(exc))
+        if problems:
+            QMessageBox.warning(self, APP_NAME, "\n\n".join(problems))
+        if not srcs:
             return
         at = self.page_no + 1
-        self._page_op(lambda d: P.insert_pdf(d, src, at), f"Added {src.page_count} page(s) from {Path(path).name}",
-                      lambda n: [at])
+
+        def insert(d):
+            n = 0
+            for src in srcs:
+                n += P.insert_pdf(d, src, at + n)
+            return n
+        what = Path(paths[0]).name if len(paths) == 1 else f"{len(srcs)} files"
+        self._page_op(insert, f"Added {sum(s.page_count for s in srcs)} page(s) from {what}", lambda n: [at])
 
     def extract_pages(self):
         if not self.doc:
@@ -1943,16 +1956,17 @@ class MainWindow(QMainWindow):
         if name != "Add font file…":
             self._apply_font(name)
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Add a Khmer font", "", "Fonts (*.ttf *.otf)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add Khmer fonts (Ctrl+click to pick several)", "",
+                                                "Fonts (*.ttf *.otf)")
         self.font_box.blockSignals(True)
-        if path:
+        for path in paths:  # the last one added is the font used next
             try:
                 load_font(path)
                 name = self.fonts.add(Path(path).stem.replace("-", " "), path)
                 self.font_box.insertItem(self.font_box.count() - 1, name)
                 self.cur_font = name
             except Exception as exc:
-                QMessageBox.warning(self, APP_NAME, f"Could not load font:\n{exc}")
+                QMessageBox.warning(self, APP_NAME, f"Could not load font {Path(path).name}:\n{exc}")
         self.font_box.setCurrentText(self.cur_font)
         self.font_box.blockSignals(False)
         self._apply_font(self.cur_font)
@@ -2025,7 +2039,8 @@ class MainWindow(QMainWindow):
     def open_dialog(self):
         self._close_inline(save=True)
         start = str(Path(self._recent()[0]).parent) if self._recent() else ""
-        paths, _ = QFileDialog.getOpenFileNames(self, "Open PDF or picture", start, C.FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Open PDFs or pictures (Ctrl+click to pick several)", start,
+                                                C.FILTER)
         for path in paths:
             self.open_file(path)
 
@@ -2089,14 +2104,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{Path(path).name} is now a PDF ({C.picture_page()}) — Save to keep it "
                                      "(Ctrl+S). To combine several pictures: File → Combine Files into PDF", 10000)
 
-    def combine_pdfs(self):
-        """Combine Files into PDF…: several PDFs and pictures (the open one first, if any) into a new document in its own tab."""
+    def combine_pdfs(self, files: list[str] | None = None):
+        """Combine Files into PDF…: several PDFs and pictures into a new document in its own tab. From the
+        menu the open document goes in first; from the file manager's right-click, the files picked there."""
         self._close_inline(save=True)
         current = None
-        if self.doc:
+        if self.doc and not files:
             current = (self.doc, Path(self.path or self.untitled).name if self.path or self.untitled else "This document")
-        start = str(Path(self.path).parent) if self.path else ""
+        start = str(Path(files[0]).parent) if files else str(Path(self.path).parent) if self.path else ""
         dlg = C.CombineDialog(self, start, current)
+        if files:
+            dlg.add_files(files)
         if dlg.exec() != QDialog.Accepted or dlg.result is None:
             return
         first = dlg.first_path() or self.path
@@ -3190,15 +3208,36 @@ class MainWindow(QMainWindow):
                 self.open_file(u.toLocalFile())
 
 
+def use_desktop_file_picker():
+    """Linux: open and save files with the desktop's own picker (GNOME, KDE, Cinnamon...) through
+    the desktop portal, as other apps do, instead of Qt's plain one. Where there is no portal Qt
+    falls back to its own picker by itself. QT_QPA_PLATFORMTHEME set by the user still wins."""
+    if sys.platform.startswith("linux") and not os.environ.get("QT_QPA_PLATFORMTHEME"):
+        os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
+
+
 def main():
+    combine, files = G.parse_args(sys.argv[1:])
+    collect_lock = None
+    if combine and len(files) == 1:  # Windows Explorer: one copy of the app per selected file
+        collect_lock = G.lock()
+        if collect_lock is None and G.send(files):
+            return  # handed to the copy that shows the Combine window
+    use_desktop_file_picker()
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName("KhmerPDF")
     QApplication.setDesktopFileName("khmerpdf")  # Linux: the taskbar icon comes from khmerpdf.desktop
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()
-    for arg in sys.argv[1:]:
-        if Path(arg).is_file():
+    if combine and files:  # right-click → Combine into PDF
+        if collect_lock:
+            win.collector = G.Collector(files, collect_lock)
+            win.collector.done.connect(win.combine_pdfs)
+        else:
+            QTimer.singleShot(0, lambda: win.combine_pdfs(files))
+    else:
+        for arg in files:
             win.open_file(arg)
     sys.exit(app.exec())
 

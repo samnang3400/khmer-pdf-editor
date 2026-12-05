@@ -212,7 +212,8 @@ class CombineDialog(QDialog):
         self.update_summary()
 
     def add_dialog(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add PDF files or pictures", self.start_dir, FILTER)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Add PDF files or pictures (Ctrl+click to pick several)",
+                                                self.start_dir, FILTER)
         if paths:
             self.add_files(paths)
 

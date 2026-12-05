@@ -2,7 +2,7 @@
 
   <!-- KhmerPDF Editor for all users, for deployment. Each release's MSI upgrades the one
        before it (same UpgradeCode: never change it). Options at install time:
-         msiexec /i KhmerPDF-0.7.5-x64.msi /qn DESKTOPSHORTCUT=0
+         msiexec /i KhmerPDF-<version>-x64.msi /qn DESKTOPSHORTCUT=0 COMBINEMENU=0
        The app sees it was installed this way (HKLM\Software\KhmerPDF Editor, InstalledBy=MSI)
        and leaves updates to the next MSI instead of offering them to the user. -->
   <Package Name="KhmerPDF Editor"
@@ -18,6 +18,7 @@
     <Property Id="ARPPRODUCTICON" Value="KhmerPDF.ico" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/samnang3400/khmer-pdf-editor" />
     <Property Id="DESKTOPSHORTCUT" Value="1" />
+    <Property Id="COMBINEMENU" Value="1" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="KhmerPDF Editor" />
@@ -28,6 +29,7 @@
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="Registration" />
+      <ComponentRef Id="CombineMenu" />
     </Feature>
   </Package>
 
@@ -64,6 +66,24 @@
                      Value="&quot;[INSTALLFOLDER]KhmerPDF.exe&quot; &quot;%1&quot;" />
       <RegistryValue Root="HKLM" Key="Software\Classes\.pdf\OpenWithProgids" Name="KhmerPDF.Document"
                      Type="string" Value="" />
+    </Component>
+
+    <!-- Right-click PDF files and pictures → Combine into PDF. Explorer starts one copy per selected
+         file; the app gathers them into one Combine window. -->
+    <Component Id="CombineMenu" Directory="INSTALLFOLDER" Guid="5f2c8a71-3d9e-4b06-a1c4-7e8d2b9f0a35"
+               Condition="COMBINEMENU = 1">
+      <RegistryValue Root="HKLM" Key="Software\KhmerPDF Editor" Name="CombineMenu" Type="integer" Value="1"
+                     KeyPath="yes" />
+<?foreach EXT in .pdf;.jpg;.jpeg;.jfif;.png;.bmp;.gif;.tif;.tiff;.webp ?>
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\$(EXT)\shell\KhmerPDF.Combine"
+                     Name="MUIVerb" Type="string" Value="Combine into PDF" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\$(EXT)\shell\KhmerPDF.Combine"
+                     Name="Icon" Type="string" Value="[INSTALLFOLDER]KhmerPDF.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\$(EXT)\shell\KhmerPDF.Combine"
+                     Name="MultiSelectModel" Type="string" Value="Player" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\$(EXT)\shell\KhmerPDF.Combine\command"
+                     Type="string" Value="&quot;[INSTALLFOLDER]KhmerPDF.exe&quot; --combine &quot;%1&quot;" />
+<?endforeach?>
     </Component>
   </Fragment>
 </Wix>
