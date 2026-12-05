@@ -1,8 +1,10 @@
 """Right-click → Combine into PDF: the arguments, and gathering the files that
 Windows Explorer hands to one copy of the app per selected file."""
 import os
-import threading
+import subprocess
+import sys
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -50,20 +52,21 @@ def test_one_collector_at_a_time():
     again.unlock()
 
 
-def _collect(first, sends, name, quiet_ms=600):
+ROOT = str(Path(__file__).resolve().parents[1])
+SEND = "import sys; from khmerpdf import gather as G; sys.exit(0 if G.send(sys.argv[2:], sys.argv[1], 5000) else 1)"
+
+
+def _collect(first, sends, name, quiet_ms=3000):
+    """A collector here; each send from its own process, as the app's other copies do (no Qt app there)."""
     got = []
-    c = G.Collector(first, None, name=name, quiet_ms=quiet_ms, longest_ms=8000)
+    c = G.Collector(first, None, name=name, quiet_ms=quiet_ms, longest_ms=15000)
     loop = QEventLoop()
     c.done.connect(lambda files: (got.extend(files), loop.quit()))
-    results = []
-    threads = [threading.Thread(target=lambda s=s: results.append(G.send(s, name, wait_ms=3000))) for s in sends]
-    for t in threads:
-        t.start()
-    QTimer.singleShot(9000, loop.quit)
+    env = dict(os.environ, PYTHONPATH=ROOT)
+    procs = [subprocess.Popen([sys.executable, "-c", SEND, name, *s], env=env) for s in sends]
+    QTimer.singleShot(20000, loop.quit)
     loop.exec()
-    for t in threads:
-        t.join()
-    return got, results
+    return got, [p.wait(20) == 0 for p in procs]
 
 
 def test_explorer_copies_are_gathered_by_name(qapp, tmp_path):
