@@ -1,0 +1,13 @@
+# Dolphin (KDE): right-click PDF files and pictures → Combine into PDF.
+# Installed by the .deb into /usr/share/kio/servicemenus/.
+[Desktop Entry]
+Type=Service
+MimeType=application/pdf;image/jpeg;image/png;image/bmp;image/gif;image/tiff;image/webp;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;
+Actions=combineIntoPdf
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Priority=TopLevel
+
+[Desktop Action combineIntoPdf]
+Name=Combine into PDF
+Icon=khmerpdf
+Exec=/usr/bin/khmerpdf --combine %F

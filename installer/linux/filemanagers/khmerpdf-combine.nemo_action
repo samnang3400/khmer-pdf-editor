@@ -1,0 +1,10 @@
+# Nemo (Linux Mint): right-click PDF files and pictures → Combine into PDF.
+# Installed by the .deb into /usr/share/nemo/actions/.
+[Nemo Action]
+Name=Combine into PDF
+Comment=Put these files together into one PDF with KhmerPDF Editor
+Exec=/usr/bin/khmerpdf --combine %F
+Icon-Name=khmerpdf
+Selection=notnone
+Mimetypes=application/pdf;image/jpeg;image/png;image/bmp;image/gif;image/tiff;image/webp;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;
+Quote=double

@@ -30,6 +30,7 @@ from .styles import Style, merge as merge_runs, register as register_font
 from . import forms as F
 from . import pages as P
 from . import combine as C
+from . import gather as G
 from . import images as I
 from .annots import Annot
 from .recover import page_rules
@@ -2103,14 +2104,17 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"{Path(path).name} is now a PDF ({C.picture_page()}) — Save to keep it "
                                      "(Ctrl+S). To combine several pictures: File → Combine Files into PDF", 10000)
 
-    def combine_pdfs(self):
-        """Combine Files into PDF…: several PDFs and pictures (the open one first, if any) into a new document in its own tab."""
+    def combine_pdfs(self, files: list[str] | None = None):
+        """Combine Files into PDF…: several PDFs and pictures into a new document in its own tab. From the
+        menu the open document goes in first; from the file manager's right-click, the files picked there."""
         self._close_inline(save=True)
         current = None
-        if self.doc:
+        if self.doc and not files:
             current = (self.doc, Path(self.path or self.untitled).name if self.path or self.untitled else "This document")
-        start = str(Path(self.path).parent) if self.path else ""
+        start = str(Path(files[0]).parent) if files else str(Path(self.path).parent) if self.path else ""
         dlg = C.CombineDialog(self, start, current)
+        if files:
+            dlg.add_files(files)
         if dlg.exec() != QDialog.Accepted or dlg.result is None:
             return
         first = dlg.first_path() or self.path
@@ -3213,6 +3217,12 @@ def use_desktop_file_picker():
 
 
 def main():
+    combine, files = G.parse_args(sys.argv[1:])
+    collect_lock = None
+    if combine and len(files) == 1:  # Windows Explorer: one copy of the app per selected file
+        collect_lock = G.lock()
+        if collect_lock is None and G.send(files):
+            return  # handed to the copy that shows the Combine window
     use_desktop_file_picker()
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName("KhmerPDF")
@@ -3220,8 +3230,14 @@ def main():
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()
-    for arg in sys.argv[1:]:
-        if Path(arg).is_file():
+    if combine and files:  # right-click → Combine into PDF
+        if collect_lock:
+            win.collector = G.Collector(files, collect_lock)
+            win.collector.done.connect(win.combine_pdfs)
+        else:
+            QTimer.singleShot(0, lambda: win.combine_pdfs(files))
+    else:
+        for arg in files:
             win.open_file(arg)
     sys.exit(app.exec())
 

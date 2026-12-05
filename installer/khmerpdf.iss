@@ -32,6 +32,7 @@ ChangesAssociations=yes
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "openwith"; Description: "Add KhmerPDF Editor to ""Open with"" for PDF files"; GroupDescription: "Integration:"
+Name: "combinemenu"; Description: "Add ""Combine into PDF"" to the right-click menu of PDF files and pictures"; GroupDescription: "Integration:"
 
 [Files]
 Source: "..\dist\KhmerPDF\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -47,6 +48,49 @@ Root: HKA; Subkey: "Software\Classes\KhmerPDF.Document"; ValueType: string; Valu
 Root: HKA; Subkey: "Software\Classes\KhmerPDF.Document\DefaultIcon"; ValueType: string; ValueData: "{app}\{#AppExe},0"; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\KhmerPDF.Document\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""; Tasks: openwith
 Root: HKA; Subkey: "Software\Classes\.pdf\OpenWithProgids"; ValueType: string; ValueName: "KhmerPDF.Document"; ValueData: ""; Flags: uninsdeletevalue; Tasks: openwith
+
+; Right-click PDF files and pictures → Combine into PDF. Explorer starts one copy per selected file;
+; the app gathers them into one Combine window.
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpeg\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jfif\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.png\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.bmp\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.gif\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tif\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.tiff\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.webp\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
