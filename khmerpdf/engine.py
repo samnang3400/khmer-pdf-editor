@@ -271,12 +271,14 @@ _LATIN_FILE_HINTS = (
     "helvetica", "liberation", "carlito", "caladea", "gelasio", "dejavusans", "dejavuserif", "notosans-",
     "notoserif-", "ubuntu", "opensans", "roboto", "lato", "sourcesans", "freesans", "freeserif", "freemono",
 )
-# On a PC without a PDF's font (Linux has no Arial), the free font with the same letter widths
+# A PDF font this PC doesn't have, by name: the fonts that look the same (same letter widths), best first.
+# PDF's own Helvetica/Times/Courier are Arial/Times New Roman/Courier New on Windows; Linux has free look-alikes.
 LATIN_EQUIVALENTS = {
-    "arial": "Liberation Sans", "helvetica": "Liberation Sans", "arialnarrow": "Liberation Sans Narrow",
-    "timesnewroman": "Liberation Serif", "times": "Liberation Serif", "couriernew": "Liberation Mono",
-    "courier": "Liberation Mono", "calibri": "Carlito", "cambria": "Caladea", "georgia": "Gelasio",
-    "verdana": "DejaVu Sans", "tahoma": "DejaVu Sans",
+    "arial": ("Liberation Sans",), "helvetica": ("Arial", "Liberation Sans"),
+    "arialnarrow": ("Liberation Sans Narrow",), "timesnewroman": ("Liberation Serif",),
+    "times": ("Times New Roman", "Liberation Serif"), "couriernew": ("Liberation Mono",),
+    "courier": ("Courier New", "Liberation Mono"), "calibri": ("Carlito",), "cambria": ("Caladea",),
+    "georgia": ("Gelasio",), "verdana": ("DejaVu Sans",), "tahoma": ("DejaVu Sans",),
 }
 _STYLES = {"regular": "Regular", "book": "Regular", "normal": "Regular", "roman": "Regular",
            "bold": "Bold", "italic": "Italic", "oblique": "Italic", "bolditalic": "Bold Italic",

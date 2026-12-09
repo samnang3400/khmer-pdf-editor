@@ -835,3 +835,16 @@ def test_english_pdf_text_is_edited_in_its_own_font_or_its_look_alike(qapp, tmp_
     finally:
         w.dirty = False
         w.close()
+
+
+def test_pdf_base_fonts_find_the_windows_font_before_the_linux_look_alike(qapp):
+    """A PDF's built-in Courier/Helvetica/Times: Courier New/Arial/Times New Roman on Windows,
+    Liberation Mono/Sans/Serif where those aren't installed."""
+    f = A.Fonts.__new__(A.Fonts)
+    f.paths, f.added = {}, []
+    f.latin = ["Arial", "Times New Roman", "Courier New"]                   # Windows
+    assert (f.find("Courier"), f.find("Helvetica-Bold"), f.find("Times-Roman")) == \
+        ("Courier New", "Arial", "Times New Roman")
+    f.latin = ["Liberation Sans", "Liberation Serif", "Liberation Mono"]    # Linux
+    assert (f.find("Courier"), f.find("Helvetica-Bold"), f.find("Times-Roman")) == \
+        ("Liberation Mono", "Liberation Sans", "Liberation Serif")

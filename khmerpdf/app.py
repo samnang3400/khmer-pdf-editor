@@ -144,8 +144,8 @@ class Fonts:
         fam = latin_key(pdf_font)
         if fam:
             name = next((n for n in self.latin if norm_font_name(n) == fam), None)
-            same = LATIN_EQUIVALENTS.get(fam)
-            return name or (same if same in self.latin else None)
+            same = next((f for f in LATIN_EQUIVALENTS.get(fam, ()) if f in self.latin), None)
+            return name or same
         return None
 
     def qfont(self, name: str, px: float) -> QFont:
