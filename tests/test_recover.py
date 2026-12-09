@@ -377,3 +377,25 @@ def test_a_numbered_item_keeps_its_number_and_tab():
     assert min(pix.samples) > 200                           # drawn there too: blank across the tab
     pix = page.get_pixmap(dpi=144, clip=pymupdf.Rect(116, new.baseline - 9, 140, new.baseline + 2))
     assert min(pix.samples) < 100                           # ...and the text right after it
+
+
+def test_ruling_line_questions_give_the_same_answers_when_sorted():
+    """Rules keeps its lines sorted to answer quickly on big drawings: the
+    answers must be what looking through every line would give."""
+    import pickle
+
+    from khmerpdf.recover import Rules
+    import random
+    rnd = random.Random(7)
+    h = [(a, a + rnd.uniform(0, 80), rnd.choice([100.0, 200.0, rnd.uniform(0, 800)]))
+         for a in (rnd.uniform(0, 500) for _ in range(300))]
+    v = [(a, a + rnd.uniform(0, 80), rnd.choice([50.0, 300.0, rnd.uniform(0, 600)]))
+         for a in (rnd.uniform(0, 800) for _ in range(300))]
+    rules = pickle.loads(pickle.dumps(Rules(h=list(h), v=list(v))))  # (as the helper process sends it)
+    for _ in range(3000):
+        x0, x1, y0, y1 = (rnd.choice([50.0, 300.0, rnd.uniform(0, 600)]) for _ in range(4))
+        y = rnd.choice([100.0, 200.0, rnd.uniform(0, 800)])
+        assert rules.vertical_between(x0, x1, y) == any(
+            x0 - 0.5 <= x <= x1 + 0.5 and a - 1 <= y <= b + 1 for a, b, x in v)
+        assert rules.horizontal_between(y0, y1, x0, x1) == any(
+            y0 < yy < y1 and a < x1 and b > x0 for a, b, yy in h)

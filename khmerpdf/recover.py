@@ -14,6 +14,7 @@ reference font, its outlines are compared with the PDF's embedded subset.
 from __future__ import annotations
 
 import itertools
+from bisect import bisect_left, bisect_right
 import re
 from dataclasses import dataclass, field
 from functools import cached_property, lru_cache
@@ -779,8 +780,11 @@ def embedded_references(doc: pymupdf.Document) -> dict[str, str]:
             path = _cache_dir() / f"embedded-{hashlib.sha1(buf).hexdigest()}.ttf"
             try:
                 if not path.exists():
+                    import os
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(buf)
+                    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+                    tmp.write_bytes(buf)
+                    os.replace(tmp, path)  # whole file or nothing: the page helpers read it too
             except OSError:
                 continue
             out.setdefault(_norm(basefont), str(path))
@@ -971,13 +975,32 @@ class Rules:
     h: list[tuple[float, float, float]]   # horizontal: (x0, x1, y)
     v: list[tuple[float, float, float]]   # vertical: (y0, y1, x)
 
+    # Kept sorted by position, so a question only looks at the rules near the
+    # place asked about (a CAD drawing has a hundred thousand of them).
+    def __post_init__(self):
+        self.h = sorted(self.h, key=lambda r: r[2])
+        self.v = sorted(self.v, key=lambda r: r[2])
+
+    def __getstate__(self):  # (sent between processes: the positions are rebuilt there)
+        return {"h": self.h, "v": self.v}
+
+    @cached_property
+    def _hy(self) -> list[float]:
+        return [r[2] for r in self.h]
+
+    @cached_property
+    def _vx(self) -> list[float]:
+        return [r[2] for r in self.v]
+
     def vertical_between(self, x0: float, x1: float, y: float) -> bool:
         """A vertical rule crossing height y somewhere between x0 and x1."""
-        return any(x0 - 0.5 <= x <= x1 + 0.5 and a - 1 <= y <= b + 1 for a, b, x in self.v)
+        i, j = bisect_left(self._vx, x0 - 0.5), bisect_right(self._vx, x1 + 0.5)
+        return any(a - 1 <= y <= b + 1 for a, b, _x in self.v[i:j])
 
     def horizontal_between(self, y0: float, y1: float, x0: float, x1: float) -> bool:
         """A horizontal rule between heights y0 and y1, overlapping x0..x1."""
-        return any(y0 < y < y1 and a < x1 and b > x0 for a, b, y in self.h)
+        i, j = bisect_right(self._hy, y0), bisect_left(self._hy, y1)
+        return any(a < x1 and b > x0 for a, b, _y in self.h[i:j])
 
 
 _OWN_STREAM = re.compile(rb"^\s*q /KL\d+ Do Q\s*$")  # a line this app wrote (engine._write_line)
