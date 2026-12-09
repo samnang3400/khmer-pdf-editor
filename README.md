@@ -43,6 +43,12 @@ Lines written by the app also store their own text, font, size and colour, so ed
   web pages often draw bold text as shapes with invisible text on top: that text reads as bold, and the
   old shapes are removed when you edit it. Letters a font lacks (English in Siemreap or Moul) are drawn
   in Khmer OS instead of as empty boxes
+- **English fonts**: the font list also has the common English fonts installed on the computer, after the
+  Khmer ones: Arial, Times New Roman, Calibri, Cambria, Verdana, Tahoma, Georgia, Segoe UI, Courier New,
+  Century Gothic, Garamond... on Windows, and their free look-alikes on Linux (Liberation Sans/Serif/Mono,
+  Carlito, Caladea, Gelasio, DejaVu, Noto...). English text in a PDF is edited in its own font, or on Linux
+  in the look-alike with the same letter widths (Arial → Liberation Sans, Calibri → Carlito, Times New Roman →
+  Liberation Serif). Bold uses the font's bold file. Khmer typed in an English font is drawn in Khmer OS
 - **Paragraphs**: lines that flow on (same font and size, regular spacing, aligned edges) are edited
   as one paragraph and re-wrapped inside its width; justified paragraphs stay justified. Text added
   with the app keeps its exact paragraph. A line starting with a bullet or number (`-`, `•`, `1.`, `១.`,
@@ -227,7 +233,7 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.11     # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-appimage.sh 0.7.11      # needs appimagetool on PATH (or APPIMAGETOOL=...)
 installer/linux/build-deb.sh 0.7.11
 ```
 

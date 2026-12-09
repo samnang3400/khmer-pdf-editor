@@ -40,6 +40,12 @@ if sys.platform.startswith("linux"):
     a.binaries = [b for b in a.binaries
                   if not (b[1] or "").startswith(("/lib/", "/usr/lib/", "/lib64/", "/usr/lib64/"))
                   or "/python3" in b[1] or Path(b[0]).name.startswith(KEEP)]
+    # Tesseract's libraries live in tesseract/ (it finds them next to itself). PyInstaller also
+    # copies them beside the app, where the app itself would load them: an old libnettle there
+    # broke the system's CUPS -> gnutls, so Qt found no printers ("PDF file" only). Keep only
+    # the tesseract/ copies.
+    a.binaries = [b for b in a.binaries
+                  if "/" in b[0].replace("\\", "/") or "build-deps/tesseract" not in (b[1] or "")]
     # the GTK file-dialog theme would need GTK; the desktop-portal one gives native dialogs
     a.binaries = [b for b in a.binaries if "libqgtk3" not in b[0]]
     # Qt's X11 plugin needs xcb-cursor, which many distros don't install by default

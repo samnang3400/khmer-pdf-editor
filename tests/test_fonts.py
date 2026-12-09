@@ -53,3 +53,24 @@ def test_fonts_in_the_users_own_folder_are_found_whatever_their_names(tmp_path, 
     found = E.system_khmer_fonts()
     assert found.get("AKbalthom Kbach") == str(own / "AKbalthom Kbach.ttf")
     assert "notes" not in found
+
+
+def test_pdf_english_font_names_give_their_family():
+    from khmerpdf.engine import latin_key
+    assert latin_key("ABCDEF+TimesNewRomanPS-BoldMT") == "timesnewroman"
+    assert latin_key("Calibri,Bold") == "calibri"
+    assert latin_key("Arial-ItalicMT") == "arial"
+    assert latin_key("ArialNarrow-Bold") == "arialnarrow"
+
+
+def test_english_fonts_found_with_their_bold_file():
+    from khmerpdf import styles as ST
+    from khmerpdf.engine import system_latin_fonts
+    fonts = system_latin_fonts()
+    fam = next((f for f, st in fonts.items() if "Bold" in st), None)
+    if not fam:
+        import pytest
+        pytest.skip("no English font with a bold file on this computer")
+    ST.register(fam, fonts[fam]["Regular"])
+    ST.register(f"{fam} Bold", fonts[fam]["Bold"])
+    assert ST.bold_path(fam) == fonts[fam]["Bold"]

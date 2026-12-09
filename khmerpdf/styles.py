@@ -167,6 +167,8 @@ def family(name: str) -> str:
 def bold_path(name: str) -> str | None:
     """A real bold font file for this font, if there is one."""
     from .engine import norm_font_name
+    if f"{family(name)} Bold" in _paths:   # registered with its family (English fonts: arialbd.ttf...)
+        return _paths[f"{family(name)} Bold"]
     fam = norm_font_name(family(name))
     for cand in (f"{family(name)} Bold", f"{family(name)}-Bold"):
         p = font_path(cand)
