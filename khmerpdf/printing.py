@@ -267,16 +267,21 @@ class PrintDialog(QDialog):
         # ---- settings ----
         form = QFormLayout()
         self.printer_box = QComboBox()
-        names = QPrinterInfo.availablePrinterNames() if self.printer.outputFormat() == QPrinter.NativeFormat else []
+        to_file = bool(self.printer.outputFileName())  # printing into a PDF file (tests, "Save as PDF")
+        names = [] if to_file else QPrinterInfo.availablePrinterNames()
+        # with no default printer Qt starts in PDF mode: the printers are still there to pick
         default = QPrinterInfo.defaultPrinterName()
+        last = QSettings("KhmerPDF", "KhmerPDF Editor").value("print/last_printer", "")
         self.printer_box.addItems(names)
         if not names:
-            self.printer_box.addItem("No printer found" if self.printer.outputFormat() == QPrinter.NativeFormat
-                                     else "PDF file")
+            self.printer_box.addItem("PDF file" if to_file else "No printer found")
             self.printer_box.setEnabled(False)
+        elif last in names:
+            self.printer_box.setCurrentText(last)  # the one used last time
         elif default in names:
             self.printer_box.setCurrentText(default)
         if names:
+            self.printer.setOutputFormat(QPrinter.NativeFormat)
             self.printer.setPrinterName(self.printer_box.currentText())
         more = QPushButton("Properties…")
         more.setToolTip("The printer's own settings: paper tray, stapling, quality…")
@@ -757,6 +762,8 @@ class PrintDialog(QDialog):
         if not sides:
             return 0
         self._store()
+        if self.printer_box.isEnabled():
+            QSettings("KhmerPDF", "KhmerPDF Editor").setValue("print/last_printer", self.printer_box.currentText())
         mode = self.duplex_mode()
         copies = self.copies.value()
         gray = self.gray.isChecked()

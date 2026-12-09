@@ -52,6 +52,15 @@ jobs:
       - name: Build app (PyInstaller)
         run: pyinstaller --noconfirm khmerpdf.spec
 
+      - name: Tesseract's libraries stay in its own folder
+        # Copies beside the app are loaded by the app itself and clash with the user's system:
+        # an old libnettle there broke CUPS, so no printers showed (up to 0.7.9)
+        run: |
+          cd dist/KhmerPDF/_internal
+          leaked=$(for f in tesseract/*.so*; do b=$(basename "$f"); [ -e "$b" ] && echo "$b"; done || true)
+          if [ -n "$leaked" ]; then echo "Tesseract libraries beside the app:"; echo "$leaked"; exit 1; fi
+          ./tesseract/tesseract --version | head -1
+
       - name: Smoke-test the frozen app
         env:
           QT_QPA_PLATFORM: offscreen

@@ -192,10 +192,10 @@ tool that installs MSI files. It installs for all users into `C:\Program Files\K
 Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
 
 ```
-msiexec /i KhmerPDF-0.7.9-x64.msi /qn                     # silent install
-msiexec /i KhmerPDF-0.7.9-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
-msiexec /i KhmerPDF-0.7.9-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF
-msiexec /x KhmerPDF-0.7.9-x64.msi /qn                     # remove
+msiexec /i KhmerPDF-0.7.10-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.10-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /i KhmerPDF-0.7.10-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF
+msiexec /x KhmerPDF-0.7.10-x64.msi /qn                     # remove
 ```
 
 Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
@@ -203,7 +203,7 @@ install updates itself (users usually can't install software): **Check for Updat
 is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
 
 Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
-`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.9` after the PyInstaller build.
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.10` after the PyInstaller build.
 
 ## Building for Linux
 
@@ -227,8 +227,8 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.9      # needs appimagetool on PATH (or APPIMAGETOOL=...)
-installer/linux/build-deb.sh 0.7.9
+installer/linux/build-appimage.sh 0.7.10      # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-deb.sh 0.7.10
 ```
 
 An AppImage only runs on systems with the same or newer glibc as the PC that built it, so build on

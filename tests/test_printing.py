@@ -269,3 +269,24 @@ def test_settings_are_remembered_for_the_printer(qapp, tmp_path):
     again = _dialog(tmp_path, _doc())
     assert again.layout_box.currentData() == "nup" and again.count.currentData() == 2
     assert again.gray.isChecked() and again.orient.currentText() == "Landscape"
+
+
+def test_printers_listed_without_a_default_printer(qapp, monkeypatch):
+    """No default printer: Qt starts in PDF mode, but the printers must still be offered."""
+    from PySide6.QtCore import QSettings
+    monkeypatch.setattr(PR.QPrinterInfo, "availablePrinterNames", staticmethod(lambda: ["HP-LaserJet", "L3250"]))
+    monkeypatch.setattr(PR.QPrinterInfo, "defaultPrinterName", staticmethod(lambda: ""))
+    printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+    printer.setOutputFormat(QPrinter.OutputFormat.PdfFormat)        # what Qt does with no default printer
+    dlg = PR.PrintDialog(_doc(), 0, [], printer=printer)
+    assert [dlg.printer_box.itemText(i) for i in range(dlg.printer_box.count())] == ["HP-LaserJet", "L3250"]
+    assert dlg.printer_box.isEnabled() and printer.outputFormat() == QPrinter.OutputFormat.NativeFormat
+    QSettings("KhmerPDF", "KhmerPDF Editor").setValue("print/last_printer", "L3250")
+    again = PR.PrintDialog(_doc(), 0, [], printer=QPrinter(QPrinter.PrinterMode.HighResolution))
+    assert again.printer_box.currentText() == "L3250"                # the one used last time
+
+
+def test_no_printers_at_all(qapp, monkeypatch):
+    monkeypatch.setattr(PR.QPrinterInfo, "availablePrinterNames", staticmethod(lambda: []))
+    dlg = PR.PrintDialog(_doc(), 0, [], printer=QPrinter(QPrinter.PrinterMode.HighResolution))
+    assert dlg.printer_box.currentText() == "No printer found" and not dlg.print_btn.isEnabled()
