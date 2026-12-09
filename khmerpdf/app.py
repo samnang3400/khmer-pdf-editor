@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections import OrderedDict
 import sys
 import tempfile
 import threading
@@ -31,6 +32,8 @@ from . import forms as F
 from . import pages as P
 from . import combine as C
 from . import gather as G
+from . import helpers as HP
+from . import pagework as PW
 from . import images as I
 from .annots import Annot
 from .recover import page_rules
@@ -67,6 +70,9 @@ RECENT_MAX = 8
 THUMB_W = 112
 WHEEL_FLIP = 120  # wheel movement past the end of a page that turns to the next one (one notch)
 # what each open document (tab) keeps of its own
+# A page the helper hasn't read within this many seconds shows its picture (or its thumbnail) first,
+# with "Reading the page…", and fills in when the helper is done
+PAGE_WAIT = float(os.environ.get("KHMERPDF_PAGE_WAIT", "0.15"))
 DOC_STATE = ("doc", "path", "page_no", "zoom", "undo_stack", "redo_stack", "dirty", "search_hits", "_dismissed",
              "untitled")
 
@@ -383,6 +389,7 @@ class PageCanvas(QWidget):
         self.pixmap: QPixmap | None = None
         self.scale = 1.0
         self.mode = "view"
+        self.loading = False   # the page's picture is shown; its text is still being read
         self.lines: list[TextLine] = []
         self.paras: list[Paragraph] = []
         self.pics: list[Picture] = []
@@ -452,6 +459,17 @@ class PageCanvas(QWidget):
         p = QPainter(self)
         p.drawPixmap(0, 0, self.pixmap)
         p.setRenderHint(QPainter.Antialiasing)
+        if self.loading:  # heavy page: say why clicks do nothing yet
+            text = "Reading the page…"
+            fm = p.fontMetrics()
+            w, h = fm.horizontalAdvance(text) + 28, fm.height() + 14
+            box = QRectF((self.width() - w) / 2, 12, w, h)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 170))
+            p.drawRoundedRect(box, h / 2, h / 2)
+            p.setPen(QColor("white"))
+            p.drawText(box, Qt.AlignCenter, text)
+            return
         for r in self.highlights:
             p.fillRect(self._to_screen(r), QColor(t.highlight))
 
@@ -871,6 +889,7 @@ class Organizer(QWidget):
         self.grid.delete_pressed.connect(w.delete_pages)
         lay.addWidget(self.grid, 1)
         self._timer = QTimer(self, interval=0)
+        self._busy = False  # a page picture is being drawn by the thumbnail helper
         self._timer.timeout.connect(self._render_one)
 
     def selected(self) -> list[int]:
@@ -930,18 +949,36 @@ class Organizer(QWidget):
         view = self.grid.viewport().rect()
         n = next((n for n in self._queue if n < self.grid.count()
                   and self.grid.visualItemRect(self.grid.item(n)).intersects(view)), self._queue[0])
+        if self._busy:  # the helper is drawing one
+            return
         self._queue.remove(n)
         if n < doc.page_count and n < self.grid.count():
-            page = doc[n]
             dpr = self.devicePixelRatioF()
-            z = self.thumb_w * dpr / page.rect.width
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-            pm = QPixmap.fromImage(img)
-            pm.setDevicePixelRatio(dpr)
-            ic = QIcon(pm)
-            ic.addPixmap(pm, QIcon.Selected)
-            self.grid.item(n).setIcon(ic)
+            z = self.thumb_w * dpr / doc[n].rect.width
+            rid = HP.helper("thumbs").request(doc, "thumb", n, z)
+            if rid is None:  # no helper: draw it here
+                self._set_icon(n, PW.picture(doc[n], z), dpr)
+                return
+            self._busy = True
+            self._timer.stop()
+
+            def done(msg, n=n, doc=doc, z=z, dpr=dpr, width=self.thumb_w):
+                self._busy = False
+                if doc is self.win.doc and n < self.grid.count() and width == self.thumb_w:
+                    self._set_icon(n, msg.get("picture") or PW.picture(doc[n], z), dpr)
+                elif n not in self._queue:
+                    self._queue.append(n)  # drawn for another size or document: again
+                if self._queue and self.isVisible():
+                    self._timer.start()
+            self.win._thumb_jobs[rid] = done
+
+    def _set_icon(self, n: int, picture, dpr: float):
+        w, h, stride, data = picture
+        pm = QPixmap.fromImage(QImage(data, w, h, stride, QImage.Format_RGB888).copy())
+        pm.setDevicePixelRatio(dpr)
+        ic = QIcon(pm)
+        ic.addPixmap(pm, QIcon.Selected)
+        self.grid.item(n).setIcon(ic)
 
     def _reordered(self):
         order = [self.grid.item(i).data(Qt.UserRole) for i in range(self.grid.count())]
@@ -1255,6 +1292,14 @@ class MainWindow(QMainWindow):
         self.thumbs.customContextMenuRequested.connect(
             lambda pos: self.pages_menu.exec(self.thumbs.viewport().mapToGlobal(pos)))
         self._thumb_timer = QTimer(self, interval=5, timeout=self._render_thumbs)
+        # pages are read by helper processes (helpers.py), so heavy pages don't freeze the window
+        self._infos: OrderedDict = OrderedDict()   # (doc state, page) -> lines, paragraphs, pictures...
+        self._pics: OrderedDict = OrderedDict()    # (doc state, page, zoom) -> the page's picture
+        self._page_rid = None                      # the page being read
+        self._thumb_rid = None                     # (rid, page, doc, dpr) of the thumbnail being drawn
+        self._thumb_jobs: dict = {}                # rid -> what to do with another thumbnail (the organizer's)
+        HP.helper("page").replied.connect(self._page_reply)
+        HP.helper("thumbs").replied.connect(self._thumb_reply)
 
         self.banner = Banner()
         self.banner.close_btn.clicked.connect(self._dismiss_banner)
@@ -1752,6 +1797,7 @@ class MainWindow(QMainWindow):
 
     def _pages_changed(self, select: list[int] | None = None):
         """After pages were added, removed or moved."""
+        HP.changed(self.doc)
         n = self.doc.page_count
         self.page_no = min(select[0] if select else self.page_no, n - 1)
         self.page_spin.blockSignals(True)
@@ -2206,27 +2252,113 @@ class MainWindow(QMainWindow):
         return True
 
     def render(self):
+        """Show the current page: its picture and, once read, its text (see helpers.py)."""
         if not self.doc:
             return
         self._close_inline(save=True)
-        page = self.doc[self.page_no]
         dpr = self.devicePixelRatioF()
         scale = self.zoom * SCREEN_DPI / 72
-        pix = page.get_pixmap(matrix=pymupdf.Matrix(scale * dpr, scale * dpr), alpha=False)
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+        zoom = round(scale * dpr, 5)
+        t, n = HP.token(self.doc), self.page_no
+        if (t, n, zoom) not in self._pics or (t, n) not in self._infos:
+            self._read_page(t, n, zoom, need_info=(t, n) not in self._infos)
+        img, info = self._pics.get((t, n, zoom)), self._infos.get((t, n))
+        if img is None or info is None:
+            self._show_placeholder(n, scale, dpr)
+            return
+        self._show_page(img, info, scale, dpr)
+
+    def _read_page(self, t: int, n: int, zoom: float, need_info: bool):
+        """Have page n read: by the helper (waiting a moment for it), or here if there's none."""
+        rid = HP.helper("page").request(self.doc, "page", n, zoom, analyse=need_info)
+        if rid is None:  # no helper: read it here, as before
+            page = self.doc[n]
+            self._keep(t, n, zoom, PW.picture(page, zoom), PW.analyse(page) if need_info else None)
+            return
+        self._page_rid = rid
+        msg = HP.helper("page").wait(rid, PAGE_WAIT)
+        if msg is not None:
+            self._use_reply(msg)
+
+    def _keep(self, t: int, n: int, zoom: float, picture, info):
+        w, h, stride, data = picture
+        self._pics[(t, n, zoom)] = QImage(data, w, h, stride, QImage.Format_RGB888).copy()
+        while len(self._pics) > 6:  # pictures are big: only the last few
+            self._pics.popitem(last=False)
+        if info is not None:
+            self._infos[(t, n)] = info
+            while len(self._infos) > 60:
+                self._infos.popitem(last=False)
+
+    def _use_reply(self, msg: dict) -> bool:
+        """Keep a helper's answer about a page; True if it was for the page being read now."""
+        current = msg.get("rid") == self._page_rid
+        if "picture" in msg:
+            self._keep(msg["key"], msg["n"], msg["zoom"], msg["picture"], msg.get("analysis"))
+        elif "error" in msg and current and self.doc:  # the helper couldn't: read it here
+            dpr = self.devicePixelRatioF()
+            zoom = round(self.zoom * SCREEN_DPI / 72 * dpr, 5)
+            page = self.doc[self.page_no]
+            self._keep(HP.token(self.doc), self.page_no, zoom, PW.picture(page, zoom), PW.analyse(page))
+        if current:
+            self._page_rid = None
+        return current
+
+    def _page_reply(self, msg: dict):
+        """An answer from the page helper that `wait` didn't take: the page is ready now."""
+        if msg.get("stopped"):  # the helper stopped: read the page here
+            self._page_rid = None
+            if self.doc and self.canvas.loading:
+                self.render()
+            return
+        if msg.get("rid") is None or msg.get("rid") != self._page_rid:
+            return  # another window's (or an older) request: leave it for whoever asked
+        msg = HP.helper("page").take(msg.get("rid"))
+        if msg is None or not self._use_reply(msg):
+            return
+        if self.doc and self.canvas.loading:
+            self.render()
+
+    def _show_placeholder(self, n: int, scale: float, dpr: float):
+        """While the helper reads a heavy page: its picture as far as known (the page shown
+        before at another zoom, or its thumbnail), with "Reading the page…"."""
+        r = self.doc[n].rect
+        size = QSize(max(int(r.width * scale * dpr), 1), max(int(r.height * scale * dpr), 1))
+        if self.canvas.selected is not None and self._select_key is None:
+            self._select_key = self._key(self.canvas.selected)  # find it again once read
+        src = self.canvas.pixmap if self.canvas.pixmap and getattr(self, "_shown_page", None) == (self.doc, n) \
+            else None
+        if src is None and n < self.thumbs.count():
+            src = self.thumbs.item(n).icon().pixmap(QSize(THUMB_W * 2, int(THUMB_W * 2 * r.height / r.width)))
+        if src is None or src.isNull():
+            pm = QPixmap(size)
+            pm.fill(QColor("white"))
+        else:
+            pm = src.scaled(size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        pm.setDevicePixelRatio(dpr)
+        self.canvas.set_page(pm, scale, [], [], [], [], [])
+        self.canvas.loading = True
+        self._shown_page = (self.doc, n)
+        self._after_show(None)
+        self.statusBar().showMessage(f"Reading page {n + 1}…", 3000)
+
+    def _show_page(self, img: QImage, info: tuple, scale: float, dpr: float):
+        lines, paras, pics, annots, fields = info
         qpix = QPixmap.fromImage(img)
         qpix.setDevicePixelRatio(dpr)
         key = self._select_key or (self._key(self.canvas.selected) if self.canvas.selected else None)
         self._select_key = None
         self.canvas.highlights = [r for n, r in self.search_hits if n == self.page_no]
-        rules = page_rules(page)  # table borders keep cells apart
-        lines = text_lines(page, rules)
-        self.canvas.set_page(qpix, scale, lines, paragraphs(lines, rules=rules), pictures(page, lines),
-                             AN.annotations(page), F.fields(page))
+        self.canvas.loading = False
+        self.canvas.set_page(qpix, scale, lines, paras, pics, annots, fields)
+        self._shown_page = (self.doc, self.page_no)
         if key and self.canvas.mode == "select":
             self.canvas.selected = next((p for p in self.canvas.paras + self.canvas.pics
                                          if self._key(p)[0] == key[0] and abs(self._key(p)[1] - key[1]) < 2
                                          and abs(self._key(p)[2] - key[2]) < 1.5), None)
+        self._after_show(self.doc[self.page_no])
+
+    def _after_show(self, page: pymupdf.Page | None):
         self._selection_changed(self.canvas.selected)
         self.page_spin.blockSignals(True)
         self.page_spin.setValue(self.page_no + 1)
@@ -2238,7 +2370,10 @@ class MainWindow(QMainWindow):
             self.thumbs.blockSignals(True)
             self.thumbs.setCurrentRow(self.page_no)
             self.thumbs.blockSignals(False)
-        self._update_banner(page)
+        if page is not None:
+            self._update_banner(page)
+        else:
+            self.banner.hide()
         self._update_title()
 
     def goto(self, n: int, at_end: bool = False):
@@ -2328,22 +2463,63 @@ class MainWindow(QMainWindow):
         if not self.doc or not self._thumb_queue:
             self._thumb_timer.stop()
             return
+        if self._thumb_rid is not None:  # one at a time: the helper is drawing one
+            if self._thumb_rid[2] is self.doc:
+                return
+            self._thumb_rid = None  # for a document no longer shown
         # one page per tick, ones in view first, so the window stays responsive
         view = self.thumbs.viewport().rect()
         n = next((n for n in self._thumb_queue if n < self.thumbs.count()
                   and self.thumbs.visualItemRect(self.thumbs.item(n)).intersects(view)), self._thumb_queue[0])
+        if not (n < self.doc.page_count and n < self.thumbs.count()):
+            self._thumb_queue.remove(n)
+            return
+        dpr = self.devicePixelRatioF()
+        z = THUMB_W * dpr / self.doc[n].rect.width
+        rid = HP.helper("thumbs").request(self.doc, "thumb", n, z)
+        if rid is not None:  # drawn by the helper: wait for it (see _thumb_reply)
+            self._thumb_rid = (rid, n, self.doc, dpr)
+            self._thumb_timer.stop()
+            return
         self._thumb_queue.remove(n)
-        if n < self.doc.page_count and n < self.thumbs.count():
-            page = self.doc[n]
-            dpr = self.devicePixelRatioF()
-            z = THUMB_W * dpr / page.rect.width
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(z, z), alpha=False)
-            img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-            pm = QPixmap.fromImage(img)
-            pm.setDevicePixelRatio(dpr)
-            ic = QIcon(pm)
-            ic.addPixmap(pm, QIcon.Selected)  # no selection tint over the page picture
-            self.thumbs.item(n).setIcon(ic)
+        self._set_thumb(n, PW.picture(self.doc[n], z), dpr)
+
+    def _set_thumb(self, n: int, picture, dpr: float):
+        w, h, stride, data = picture
+        pm = QPixmap.fromImage(QImage(data, w, h, stride, QImage.Format_RGB888).copy())
+        pm.setDevicePixelRatio(dpr)
+        ic = QIcon(pm)
+        ic.addPixmap(pm, QIcon.Selected)  # no selection tint over the page picture
+        self.thumbs.item(n).setIcon(ic)
+
+    def _thumb_reply(self, msg: dict):
+        if msg.get("stopped"):  # the helper stopped: finish here what it was asked
+            for job in list(self._thumb_jobs.values()):
+                job({})
+            self._thumb_jobs.clear()
+            if self._thumb_rid:
+                self._thumb_rid = None
+                self._thumb_timer.start()
+            return
+        rid = msg.get("rid")
+        job = self._thumb_jobs.pop(rid, None)
+        if job is not None:  # the organizer's
+            msg = HP.helper("thumbs").take(rid)
+            if msg is not None:
+                job(msg)
+            return
+        if not self._thumb_rid or self._thumb_rid[0] != rid:
+            return
+        msg = HP.helper("thumbs").take(rid)
+        _, n, doc, dpr = self._thumb_rid
+        self._thumb_rid = None
+        if msg is not None and doc is self.doc and n in self._thumb_queue:
+            self._thumb_queue.remove(n)
+            if n < self.thumbs.count():
+                picture = msg.get("picture") or PW.picture(doc[n], THUMB_W * dpr / doc[n].rect.width)
+                self._set_thumb(n, picture, dpr)
+        if self._thumb_queue:
+            self._thumb_timer.start()
 
     # ---- banner -----------------------------------------------------------
     def _update_banner(self, page: pymupdf.Page | None = None):
@@ -2371,11 +2547,13 @@ class MainWindow(QMainWindow):
 
     # ---- editing --------------------------------------------------------
     def _snapshot(self):
+        HP.changed(self.doc)  # about to change: the helpers need the new version
         self.undo_stack.append((self.doc.tobytes(), self.page_no))
         del self.undo_stack[:-UNDO_LIMIT]
         self.redo_stack.clear()
 
     def _changed(self, pages: list[int] | None = None):
+        HP.changed(self.doc)
         self.dirty = True
         self.search_hits = []
         self.render()
@@ -3239,7 +3417,9 @@ def main():
     else:
         for arg in files:
             win.open_file(arg)
-    sys.exit(app.exec())
+    code = app.exec()
+    HP.stop_all()
+    sys.exit(code)
 
 
 if __name__ == "__main__":
