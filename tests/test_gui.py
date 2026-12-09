@@ -680,8 +680,9 @@ def test_fonts_that_share_a_family_name_are_kept_apart(styled_win):
     assert all(f in ("", "Battambang Regular") for _, f in _fonts(w))   # not saved as Battambang Bold
 
 
-def test_text_in_an_unavailable_font_gets_the_default_font_not_the_last_one_picked(qapp, tmp_path):
+def test_text_in_an_unavailable_font_gets_the_default_font_not_the_last_one_picked(qapp, tmp_path, monkeypatch):
     from khmerpdf.engine import insert_khmer_text
+    monkeypatch.setattr(A, "system_latin_fonts", lambda: {})  # no English fonts: Courier is unavailable
     doc = pymupdf.open()
     page = doc.new_page()
     insert_khmer_text(page, pymupdf.Rect(60, 80, 500, 120), "ឈ្មោះ", size=16, wrap_text=False)
@@ -811,3 +812,39 @@ def test_linux_uses_the_desktop_file_picker(monkeypatch):
     monkeypatch.delenv("QT_QPA_PLATFORMTHEME")
     A.use_desktop_file_picker()
     assert "QT_QPA_PLATFORMTHEME" not in os.environ
+
+
+def test_english_pdf_text_is_edited_in_its_own_font_or_its_look_alike(qapp, tmp_path):
+    from khmerpdf.engine import system_latin_fonts
+    if "Liberation Mono" not in system_latin_fonts() and "Courier New" not in system_latin_fonts():
+        pytest.skip("no Courier New or Liberation Mono on this computer")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((60, 300), "Hello there", fontname="Courier", fontsize=14)
+    fn = tmp_path / "english.pdf"
+    doc.save(fn)
+    w = A.MainWindow()
+    w.resize(1000, 800)
+    w.show()
+    w.open_file(str(fn))
+    try:
+        assert w.fonts.latin and w.font_box.findText(w.fonts.latin[0]) > w.font_box.findText("Battambang Regular")
+        w.set_mode("edit")
+        _click_line(w, "Hello")
+        assert w.cur_font in ("Courier New", "Liberation Mono")
+    finally:
+        w.dirty = False
+        w.close()
+
+
+def test_pdf_base_fonts_find_the_windows_font_before_the_linux_look_alike(qapp):
+    """A PDF's built-in Courier/Helvetica/Times: Courier New/Arial/Times New Roman on Windows,
+    Liberation Mono/Sans/Serif where those aren't installed."""
+    f = A.Fonts.__new__(A.Fonts)
+    f.paths, f.added = {}, []
+    f.latin = ["Arial", "Times New Roman", "Courier New"]                   # Windows
+    assert (f.find("Courier"), f.find("Helvetica-Bold"), f.find("Times-Roman")) == \
+        ("Courier New", "Arial", "Times New Roman")
+    f.latin = ["Liberation Sans", "Liberation Serif", "Liberation Mono"]    # Linux
+    assert (f.find("Courier"), f.find("Helvetica-Bold"), f.find("Times-Roman")) == \
+        ("Liberation Mono", "Liberation Sans", "Liberation Serif")

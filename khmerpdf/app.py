@@ -38,7 +38,7 @@ from . import theme as T
 from .engine import (Paragraph, Picture, TextLine, add_ocr_layer, bundled_fonts, convert_legacy,
                      delete_paragraph, delete_picture, edit_text, insert_khmer_text, load_font, match_font, norm_font_name,
                      move_picture, paragraphs, pictures, replace_picture, search, system_khmer_fonts,
-                     text_lines, write_paragraph)
+                     text_lines, write_paragraph, system_latin_fonts, latin_key, LATIN_EQUIVALENTS)
 
 APP_NAME = "KhmerPDF Editor"
 
@@ -102,6 +102,15 @@ class Fonts:
             # skip installed copies of fonts we already ship (e.g. Khmer OS)
             if name not in self.paths and not match_font(self.paths, Path(path).name):
                 self.add(name, path)
+        # English fonts (Arial, Times New Roman, Calibri... or their Linux look-alikes), after the Khmer ones.
+        # Khmer typed in them is drawn in Khmer OS (the fallback for letters a font doesn't have).
+        self.latin: list[str] = []
+        for fam, styles in system_latin_fonts().items():
+            if fam not in self.paths:
+                self.add(fam, styles["Regular"])
+                self.latin.append(fam)
+                if "Bold" in styles:
+                    register_font(f"{fam} Bold", styles["Bold"])
 
     def add(self, name: str, path: str) -> str:
         fid = QFontDatabase.addApplicationFont(path)
@@ -131,6 +140,12 @@ class Fonts:
                 name = self.add(p.stem.replace("-", " "), str(p))
                 self.added.append(name)
                 return name
+        # English fonts by family ('TimesNewRomanPS-BoldMT' -> Times New Roman), or their look-alike
+        fam = latin_key(pdf_font)
+        if fam:
+            name = next((n for n in self.latin if norm_font_name(n) == fam), None)
+            same = next((f for f in LATIN_EQUIVALENTS.get(fam, ()) if f in self.latin), None)
+            return name or same
         return None
 
     def qfont(self, name: str, px: float) -> QFont:
@@ -1439,6 +1454,8 @@ class MainWindow(QMainWindow):
         self.font_box = QComboBox()
         self.font_box.setMinimumWidth(200)
         self.font_box.addItems(list(self.fonts.paths))
+        if self.fonts.latin:   # English fonts after the Khmer ones
+            self.font_box.insertSeparator(list(self.fonts.paths).index(self.fonts.latin[0]))
         self.font_box.addItem("Add font file…")
         self.font_box.setCurrentText(self.cur_font)
         self.font_box.currentTextChanged.connect(self._font_changed)
