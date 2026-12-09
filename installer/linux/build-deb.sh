@@ -34,7 +34,7 @@ Section: graphics
 Priority: optional
 Installed-Size: $(du -sk "$root" | cut -f1)
 Depends: libc6 (>= 2.35), libegl1, libgl1, libfontconfig1, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3
-Recommends: libcups2, python3-nautilus
+Recommends: libcups2, python3-nautilus, fonts-liberation2 | fonts-liberation, fonts-crosextra-carlito, fonts-crosextra-caladea
 Homepage: https://github.com/samnang3400/khmer-pdf-editor
 Description: PDF editor for Khmer (Unicode) text
  Edit, OCR and fill in PDFs with Khmer text that stays correctly shaped,

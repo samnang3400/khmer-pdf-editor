@@ -251,6 +251,81 @@ def system_khmer_fonts() -> dict[str, str]:
     return dict(sorted(found.items()))
 
 
+# Common English (Latin) fonts offered next to the Khmer ones: Windows and Office fonts where they are
+# installed, and their free look-alikes on Linux. Only these families are listed, to keep the list short.
+LATIN_FAMILIES = (
+    "Arial", "Arial Narrow", "Arial Black", "Times New Roman", "Calibri", "Calibri Light", "Cambria", "Candara",
+    "Constantia", "Corbel", "Consolas", "Courier New", "Georgia", "Verdana", "Tahoma", "Trebuchet MS", "Segoe UI",
+    "Segoe UI Light", "Segoe UI Semibold", "Century Gothic", "Century", "Century Schoolbook", "Garamond",
+    "Book Antiqua", "Bookman Old Style", "Palatino Linotype", "Comic Sans MS", "Impact", "Lucida Sans Unicode",
+    "Franklin Gothic Medium", "Gill Sans MT", "Rockwell", "Bahnschrift", "Aptos", "Helvetica",
+    "Liberation Sans", "Liberation Sans Narrow", "Liberation Serif", "Liberation Mono", "Carlito", "Caladea",
+    "Gelasio", "DejaVu Sans", "DejaVu Serif", "DejaVu Sans Mono", "Noto Sans", "Noto Serif", "Ubuntu",
+    "Open Sans", "Roboto", "Lato", "Source Sans 3", "FreeSans", "FreeSerif", "FreeMono",
+)
+# Font files worth opening (their names), so thousands of other system fonts aren't read at start
+_LATIN_FILE_HINTS = (
+    "arial", "times", "calibri", "cambria", "candara", "constan", "corbel", "consola", "cour", "georgia",
+    "verdana", "tahoma", "trebuc", "segoeui", "gothic", "century", "schlbk", "gara", "bkant", "antqua", "bookos",
+    "pala", "comic", "impact", "l_10646", "lucida", "framd", "franklin", "gil", "rock", "bahnschrift", "aptos",
+    "helvetica", "liberation", "carlito", "caladea", "gelasio", "dejavusans", "dejavuserif", "notosans-",
+    "notoserif-", "ubuntu", "opensans", "roboto", "lato", "sourcesans", "freesans", "freeserif", "freemono",
+)
+# On a PC without a PDF's font (Linux has no Arial), the free font with the same letter widths
+LATIN_EQUIVALENTS = {
+    "arial": "Liberation Sans", "helvetica": "Liberation Sans", "arialnarrow": "Liberation Sans Narrow",
+    "timesnewroman": "Liberation Serif", "times": "Liberation Serif", "couriernew": "Liberation Mono",
+    "courier": "Liberation Mono", "calibri": "Carlito", "cambria": "Caladea", "georgia": "Gelasio",
+    "verdana": "DejaVu Sans", "tahoma": "DejaVu Sans",
+}
+_STYLES = {"regular": "Regular", "book": "Regular", "normal": "Regular", "roman": "Regular",
+           "bold": "Bold", "italic": "Italic", "oblique": "Italic", "bolditalic": "Bold Italic",
+           "boldoblique": "Bold Italic"}
+
+
+def latin_key(pdf_font: str) -> str:
+    """A PDF's font name -> its family, for finding an English font: 'ABCDEF+TimesNewRomanPS-BoldMT',
+    'Calibri,Bold', 'Arial-ItalicMT' -> 'timesnewroman', 'calibri', 'arial'."""
+    name = re.sub(r"^[A-Z]{6}\+", "", pdf_font or "")
+    name = re.split(r"[-,]", name)[0]
+    name = re.sub(r"(?i)(psmt|mt|ps)$", "", name)
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def system_latin_fonts() -> dict[str, dict[str, str]]:
+    """The common English fonts installed on this computer: family -> {"Regular": path, "Bold": path, ...}.
+    Families come from the font files' own names, so Windows' arialbd.ttf counts as Arial Bold."""
+    import os
+    dirs: list[Path] = []
+    if os.name == "nt":
+        dirs.append(Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts")
+        if os.environ.get("LOCALAPPDATA"):
+            dirs.append(Path(os.environ["LOCALAPPDATA"]) / "Microsoft" / "Windows" / "Fonts")
+    else:
+        dirs += [Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".local/share/fonts",
+                 Path.home() / ".fonts"]
+    wanted = {re.sub(r"[^a-z0-9]", "", f.lower()): f for f in LATIN_FAMILIES}
+    found: dict[str, dict[str, str]] = {}
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for p in d.rglob("*"):
+            low = p.name.lower().replace("_", "").replace(" ", "")
+            if p.suffix.lower() not in (".ttf", ".otf") or not low.startswith(_LATIN_FILE_HINTS):
+                continue
+            try:
+                face = hb.Face(hb.Blob.from_file_path(str(p)))
+                fam = face.get_name(16) or face.get_name(1) or ""
+                sub = face.get_name(17) or face.get_name(2) or ""
+            except Exception:
+                continue
+            family_name = wanted.get(re.sub(r"[^a-z0-9]", "", fam.lower()))
+            style = _STYLES.get(re.sub(r"[^a-z]", "", sub.lower()))
+            if family_name and style:
+                found.setdefault(family_name, {}).setdefault(style, str(p))
+    return {f: found[f] for f in LATIN_FAMILIES if "Regular" in found.get(f, {})}
+
+
 def default_font() -> KhmerFont:
     return load_font(str(FONT_DIR / "Battambang-Regular.ttf"))
 
