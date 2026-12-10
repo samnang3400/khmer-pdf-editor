@@ -92,6 +92,21 @@ Lines written by the app also store their own text, font, size and colour, so ed
   can do with it (edit or remove notes and highlights, replace pictures, page tools…)
 - **Sign**: draw your signature once (it's remembered) or use a picture of it, then click to place it;
   it's a picture you can move and resize. (Not a certificate-based digital signature)
+- **Save As Picture or Text** (Ctrl+Shift+E; File menu, the Save button's arrow, or right-click the page list):
+  save pages as **PNG, JPEG, WebP, TIFF or BMP** pictures at the sharpness you choose (72–1200 dpi; JPEG and WebP
+  with a quality setting), as **SVG** drawings that stay sharp at any size, or save the text as a **.txt** file.
+  All pages, this page, the selected pages or a range. Several pages give one file per page, numbered (`name-1.png`,
+  `name-2.png`…). The text is Unicode Khmer even from broken Khmer PDFs and legacy fonts (the same recovered text
+  the editor shows), with a heading for each page. Very large pages (posters) are saved at a lower dpi rather than
+  running out of memory. The choices are remembered
+- **Reduce File Size** (File menu, or the Save button's arrow): make a PDF smaller for email or uploading.
+  **Smallest** (pictures at 96 dpi), **Balanced** (150 dpi, still fine to print), **High quality** (only pictures
+  sharper than ~450 dpi change) or **No quality loss** (fonts cut down to the letters used, everything compressed,
+  wasted space removed). Pictures can also be made grey. It shows the size before and after
+  (`8.7 MB → 1.2 MB, 86% smaller`); then **Save as New File** (`name (smaller).pdf`) or **Use in This Document**
+  (Undo brings back the original; Save to keep it). Text is never touched: it stays sharp, searchable and
+  editable, and broken Khmer is still recovered afterwards. Big files are worked on in a helper process, so the
+  window doesn't freeze, and Cancel stops it
 - **Print** (Ctrl+P) with a live **preview** beside the settings: printer, copies, all pages, the current
   page, the selected pages or a range ("1-3, 5", Khmer digits too), paper size, orientation, fit to paper
   or actual size, black and white. The preview shows each page on the sheet as it will print (landscape
@@ -161,6 +176,8 @@ Code map:
 - `khmerpdf/pages.py`: page operations
 - `khmerpdf/combine.py`: Combine Files into PDF (the window and joining the files)
 - `khmerpdf/images.py`: pictures to PDF pages
+- `khmerpdf/export.py`: Save As Picture or Text (pages to pictures, SVG, text)
+- `khmerpdf/compress.py`, `compress_window.py`: Reduce File Size (the work, in a helper process; the window)
 - `khmerpdf/imposition.py`: where pages go on the sheets (several per sheet, repeated, booklet, split)
 - `khmerpdf/gather.py`: right-click → Combine into PDF (`--combine`; gathers Explorer's one copy per file)
 - `installer/linux/filemanagers/`: the Combine into PDF item for Files (Nautilus), Nemo and Dolphin

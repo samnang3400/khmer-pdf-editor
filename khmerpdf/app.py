@@ -35,6 +35,9 @@ from . import gather as G
 from . import helpers as HP
 from . import pagework as PW
 from . import images as I
+from . import export as X
+from . import compress as Z
+from .compress_window import CompressDialog
 from .annots import Annot
 from .recover import page_rules
 from . import theme as T
@@ -1411,10 +1414,16 @@ class MainWindow(QMainWindow):
         self.open_act = self._act("Open…", self.open_dialog, "open", QKeySequence.Open, "Open a PDF", tb)
         self.save_act = self._act("Save", self.save, "save", QKeySequence.Save, "Save", None)
         self.save_as_act = self._act("Save As…", self.save_as, None, QKeySequence.SaveAs, "Save as a new file")
+        self.export_act = self._act("Save As Picture or Text…", self.save_as_picture, None, "Ctrl+Shift+E",
+                                    "Save pages as pictures (PNG, JPEG, WebP, TIFF, BMP, SVG) or the text as a .txt file")
+        self.compress_act = self._act("Reduce File Size…", self.reduce_size, None, None,
+                                      "Make the PDF smaller: compress pictures, cut fonts down, remove wasted space")
         save_btn = QToolButton()
         save_btn.setDefaultAction(self.save_act)
         menu = QMenu(save_btn)
         menu.addAction(self.save_as_act)
+        menu.addAction(self.export_act)
+        menu.addAction(self.compress_act)
         save_btn.setMenu(menu)
         save_btn.setPopupMode(QToolButton.MenuButtonPopup)
         tb.addWidget(save_btn)
@@ -1609,6 +1618,8 @@ class MainWindow(QMainWindow):
             a("Insert Pages from PDF or Picture…", self.insert_from_pdf, None, None,
               "Merge: add the pages of another PDF, or a picture as a page, after this page"),
             a("Extract Pages…", self.extract_pages, None, None, "Split: save some pages as a new PDF"),
+            a("Save Pages as Pictures…", self.save_as_picture, None, None,
+              "Save the selected pages as PNG, JPEG or other pictures"),
             a("Duplicate Page", self.duplicate_pages, None, "Ctrl+Shift+D", "Copy the selected pages"),
             None,
             a("Rotate Left", lambda: self.rotate_pages(-90), "rotleft", "Ctrl+[", "Turn the page left"),
@@ -1654,8 +1665,8 @@ class MainWindow(QMainWindow):
 
         self.recent_menu = QMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
-        menu("&File", [self.open_act, self.recent_menu, self.combine_act, None, self.save_act, self.save_as_act, None,
-                       self.print_act, self.preview_act, None, self.close_tab_act, self.quit_act])
+        menu("&File", [self.open_act, self.recent_menu, self.combine_act, None, self.save_act, self.save_as_act,
+                       self.export_act, self.compress_act, None, self.print_act, self.preview_act, None, self.close_tab_act, self.quit_act])
         menu("&Edit", [self.undo_act, self.redo_act, None, self.find_act, self.delete_act, self.replace_img_act])
         menu("&View", [self.sidebar_act, None, self.zoom_in_act, self.zoom_out_act, self.zoom_100_act,
                        self.fit_act, None, self.next_tab_act, self.prev_tab_act])
@@ -1913,6 +1924,126 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"Saved {len(pages)} page(s) to {path}", 6000)
 
+    def save_as_picture(self):
+        """Pages as pictures or SVG files, or the text as a .txt file (export.py)."""
+        if not self.doc:
+            return
+        self._close_inline(save=True)
+        dlg = X.ExportDialog(self.doc, self.page_no, self._selected_pages(), self.settings, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        fmt, pages, dpi, quality = dlg.format, dlg.pages(), dlg.dpi, dlg.quality.value()
+        src = self.path or self.untitled
+        stem = Path(src).stem if src else "document"
+        if len(pages) == 1 and fmt.key != "txt" and self.doc.page_count > 1:
+            stem += f" (page {pages[0] + 1})"
+        folder = Path(src).parent if src and Path(src).parent.is_dir() else Path.home()
+        several = len(pages) > 1 and fmt.key != "txt"
+        title = f"Save {len(pages)} pages as {fmt.key.upper()} (each page gets its number after the name)" if several \
+            else f"Save as {fmt.key.upper()}"
+        path, _ = QFileDialog.getSaveFileName(self, title, str(folder / f"{stem}.{fmt.key}"),
+                                              f"{fmt.name} (*.{fmt.key})", "",
+                                              QFileDialog.DontConfirmOverwrite if several else QFileDialog.Options())
+        if not path:
+            return
+        if Path(path).suffix.lower() != f".{fmt.key}" and not (fmt.key == "jpg" and Path(path).suffix.lower() == ".jpeg") \
+                and not (fmt.key == "tiff" and Path(path).suffix.lower() == ".tif"):
+            path += f".{fmt.key}"
+        if fmt.key == "txt":
+            names = [path]
+        else:
+            names = X.file_names(path, pages, self.doc.page_count)
+            existing = [n for n in names if Path(n).exists()] if several else []
+            if existing and QMessageBox.question(
+                    self, APP_NAME, f"{len(existing)} of these files already exist, like “{Path(existing[0]).name}”."
+                    "\n\nReplace them?", QMessageBox.Yes | QMessageBox.Cancel) != QMessageBox.Yes:
+                return
+        progress = QProgressDialog("Saving…", "Cancel", 0, len(pages), self)
+        progress.setWindowTitle(APP_NAME)
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setMinimumDuration(400)
+        done, lowered = 0, []
+        try:
+            if fmt.key == "txt":
+                progress.setLabelText("Reading the text…")
+                QApplication.processEvents()
+                X.save_text(self.doc, pages, path)
+                done = len(pages)
+            else:
+                for k, (n, name) in enumerate(zip(pages, names)):
+                    progress.setLabelText(f"Saving page {n + 1}" + (f" ({k + 1} of {len(pages)})…"
+                                                                     if len(pages) > 1 else "…"))
+                    progress.setValue(k)
+                    QApplication.processEvents()
+                    if progress.wasCanceled():
+                        break
+                    used = X.save_page(self.doc[n], name, fmt, dpi, quality)
+                    if round(used) < dpi:
+                        lowered.append((n, round(used)))
+                    done += 1
+        except Exception as exc:
+            QMessageBox.critical(self, APP_NAME, f"Could not save:\n{exc}")
+            return
+        finally:
+            progress.close()
+        if not done:
+            return
+        where = names[0] if done == 1 or fmt.key == "txt" else f"{Path(names[0]).parent} ({Path(names[0]).name} …)"
+        msg = f"Saved {done} page{'s' if done != 1 else ''} as {fmt.key.upper()}: {where}"
+        if lowered:
+            n, d = lowered[0]
+            msg += (f". Page {n + 1} is very large, so it was saved at {d} dpi"
+                    + (f" (and {len(lowered) - 1} more)" if len(lowered) > 1 else ""))
+        self.statusBar().showMessage(msg, 8000)
+
+    def reduce_size(self):
+        """Make the PDF smaller (compress.py): save it as a new file or use it here."""
+        if not self.doc:
+            return
+        self._close_inline(save=True)
+        data = self.doc.tobytes()
+        if not self.dirty and self.path and Path(self.path).is_file():
+            now = Path(self.path).stat().st_size
+        else:  # what Save would write now
+            now = len(self.doc.tobytes(garbage=3, deflate=True))
+        dlg = CompressDialog(data, now, Z.has_pictures(self.doc), self.settings, self)
+        dlg.exec()
+        if dlg.action == "use":
+            self._use_smaller(dlg.result)
+            self.statusBar().showMessage(f"The PDF is now {Z.human(len(dlg.result))} — Save to keep it (Ctrl+S). "
+                                         "Undo brings back the original.", 8000)
+        elif dlg.action == "copy":
+            src = self.path or self.untitled
+            folder = Path(src).parent if src and Path(src).parent.is_dir() else Path.home()
+            start = folder / f"{Path(src).stem if src else 'document'} (smaller).pdf"
+            path, _ = QFileDialog.getSaveFileName(self, "Save the smaller PDF", str(start), "PDF files (*.pdf)")
+            if not path:
+                return
+            if not path.lower().endswith(".pdf"):
+                path += ".pdf"
+            tmp = None
+            try:
+                fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=str(Path(path).parent))
+                with os.fdopen(fd, "wb") as f:
+                    f.write(dlg.result)
+                os.replace(tmp, path)
+            except Exception as exc:
+                if tmp:
+                    Path(tmp).unlink(missing_ok=True)
+                QMessageBox.critical(self, APP_NAME, f"Could not save:\n{exc}")
+                return
+            if self.path and os.path.samefile(path, self.path):  # saved over the open file: show what's there now
+                self._use_smaller(dlg.result)
+                self.dirty = False
+                self._update_title()
+            self.statusBar().showMessage(f"Saved {Z.human(len(dlg.result))} to {path}", 8000)
+
+    def _use_smaller(self, data: bytes):
+        """The open document becomes `data` (one undo step)."""
+        self._snapshot()
+        self._restore((data, self.page_no))
+        self._changed(list(range(self.doc.page_count)))
+
     def duplicate_pages(self):
         pages = self._selected_pages()
         self._page_op(lambda d: P.duplicate(d, pages), f"Duplicated {len(pages)} page(s)", lambda new: new)
@@ -1983,7 +2114,8 @@ class MainWindow(QMainWindow):
             self._update_banner()
 
     def _doc_controls(self, on: bool):
-        for a in (self.save_act, self.save_as_act, self.close_tab_act, self.next_tab_act, self.prev_tab_act,
+        for a in (self.save_act, self.save_as_act, self.export_act, self.compress_act, self.close_tab_act,
+                  self.next_tab_act, self.prev_tab_act,
                   self.ocr_act, self.ocr_all_act, self.limon_act,
                   self.print_act, self.preview_act, self.sign_act, self.insert_pic_act, self.organize_act,
                   *self.mode_actions.values(),
