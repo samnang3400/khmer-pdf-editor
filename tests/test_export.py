@@ -23,6 +23,17 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture
+def owner(qapp):
+    """Parent for the dialogs and settings a test makes, deleted at its end: left to
+    Python's garbage collector, they'd be deleted after Qt has shut down (a crash at exit)."""
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+    w = QWidget()
+    yield w
+    shiboken6.delete(w)
+
+
 def _red_box_doc(pages=1):
     doc = pymupdf.open()
     for _ in range(pages):
@@ -84,8 +95,9 @@ def test_text_of_several_pages_has_page_headings(qapp, tmp_path):
 
 
 def test_file_names_number_the_pages():
-    assert X.file_names("/x/a.png", [3], 12) == ["/x/a.png"]
-    assert X.file_names("/x/a.png", [0, 9], 12) == ["/x/a-01.png", "/x/a-10.png"]
+    base = str(Path("x", "a.png"))
+    assert X.file_names(base, [3], 12) == [base]
+    assert X.file_names(base, [0, 9], 12) == [str(Path("x", "a-01.png")), str(Path("x", "a-10.png"))]
 
 
 def test_formats_offered_are_ones_qt_can_write(qapp):
@@ -95,10 +107,10 @@ def test_formats_offered_are_ones_qt_can_write(qapp):
     assert all(not f.qt or f.qt in can for f in X.available())
 
 
-def test_dialog_pages_and_remembered_choices(qapp, tmp_path):
-    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+def test_dialog_pages_and_remembered_choices(owner, tmp_path):
+    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat, owner)
     doc = _red_box_doc(5)
-    dlg = X.ExportDialog(doc, 2, [0, 1, 3], s)
+    dlg = X.ExportDialog(doc, 2, [0, 1, 3], s, owner)
     assert dlg.sel_btn.isChecked() and dlg.pages() == [0, 1, 3]
     dlg.cur_btn.setChecked(True)
     assert dlg.pages() == [2]
@@ -113,7 +125,7 @@ def test_dialog_pages_and_remembered_choices(qapp, tmp_path):
     dlg.dpi_box.setValue(300)
     assert dlg.quality_w.isEnabled() and dlg.dpi_w.isEnabled()
     dlg._accept()
-    again = X.ExportDialog(doc, 0, [0], s)
+    again = X.ExportDialog(doc, 0, [0], s, owner)
     assert again.format.key == "jpg" and again.dpi == 300
     again.format_box.setCurrentIndex(again.format_box.findData("txt"))
     assert not again.dpi_w.isEnabled() and not again.quality_w.isEnabled()

@@ -26,6 +26,17 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@pytest.fixture
+def owner(qapp):
+    """Parent for the dialogs and settings a test makes, deleted at its end: left to
+    Python's garbage collector, they'd be deleted after Qt has shut down (a crash at exit)."""
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+    w = QWidget()
+    yield w
+    shiboken6.delete(w)
+
+
 def _photo(w=2400, h=1600) -> bytes:
     """A colourful, detailed picture (compresses like a photo, not like a flat colour)."""
     pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, w, h), False)
@@ -119,9 +130,9 @@ def _run(dlg, level, timeout=60):
         time.sleep(0.02)
 
 
-def test_dialog_shows_the_saving_and_remembers_the_level(qapp, sample, tmp_path):
-    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
-    dlg = CompressDialog(sample, len(sample), True, s)
+def test_dialog_shows_the_saving_and_remembers_the_level(owner, sample, tmp_path):
+    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat, owner)
+    dlg = CompressDialog(sample, len(sample), True, s, owner)
     assert dlg.level == "medium"                         # the recommended one by default
     _run(dlg, "small")
     assert "% smaller" in dlg.outcome.text() and dlg.use_btn.isVisibleTo(dlg)
@@ -129,12 +140,12 @@ def test_dialog_shows_the_saving_and_remembers_the_level(qapp, sample, tmp_path)
     dlg.radios["high"].setChecked(True)                  # a new choice: Reduce again
     assert dlg.reduce_btn.isVisibleTo(dlg) and not dlg.copy_btn.isVisibleTo(dlg)
     assert not dlg.gray.isEnabled() if dlg.level == "lossless" else dlg.gray.isEnabled()
-    assert CompressDialog(sample, len(sample), True, s).level == "small"
+    assert CompressDialog(sample, len(sample), True, s, owner).level == "small"
 
 
-def test_dialog_says_when_it_cant_get_smaller(qapp, tmp_path):
+def test_dialog_says_when_it_cant_get_smaller(owner, tmp_path):
     tiny = Z.compress(_one_page(), "lossless")
-    dlg = CompressDialog(tiny, len(tiny), False, QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat))
+    dlg = CompressDialog(tiny, len(tiny), False, QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat, owner), owner)
     assert "no pictures" in dlg.note.text()
     _run(dlg, "lossless")
     assert "can't get smaller" in dlg.outcome.text() and not dlg.copy_btn.isVisibleTo(dlg)
