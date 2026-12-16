@@ -1134,6 +1134,9 @@ def paragraphs(lines: list[TextLine], page: pymupdf.Page | None = None, rules=No
         right = max(ln.rect.x1 for ln in p)
         step = (p[-1].baseline - p[0].baseline) / (len(p) - 1) if len(p) > 1 else 0.0
         justify = len(p) >= 3 and all(right - ln.rect.x1 <= 0.5 * ln.size for ln in p[:-1])
+        # two lines both ending at the same edge: part of a justified paragraph (OCR of a box drawn over it)
+        justify = justify or len(p) == 2 and all(right - ln.rect.x1 <= 0.5 * ln.size for ln in p) \
+            and p[0].text.count(" ") >= 4
         indent = p[0].rect.x0 - x if len(p) > 1 and abs(p[0].rect.x0 - x) > 0.5 else 0.0
         out.append(Paragraph(p, text, x, right - x, step, justify, runs=runs, indent=indent))
     out.sort(key=lambda para: (para.first.baseline, para.x))
@@ -1224,7 +1227,12 @@ def add_ocr_layer(page: pymupdf.Page, ocr_lines: list, area: pymupdf.Rect | None
     font = default_font()
     n = 0
     heights = sorted(o.rect.height for o in ocr_lines) or [0]
-    for o in ocr_lines:
+    try:  # English lines keep their look: the installed English font they're in (Calibri, Times...)
+        from .fontmatch import match_lines
+        matches = match_lines(page, ocr_lines)
+    except Exception:
+        matches = {}
+    for i, o in enumerate(ocr_lines):
         text = o.text.strip()
         if not looks_like_text(text) or o.rect.height < max(4.0, 0.4 * heights[len(heights) // 2]):
             continue  # junk: symbols, or specks too small to be a line of text
@@ -1232,16 +1240,25 @@ def add_ocr_layer(page: pymupdf.Page, ocr_lines: list, area: pymupdf.Rect | None
             continue  # a sideways line: a rotated label or a stripe read as letters
         if any(_overlap(o.rect, r) > 0.3 for r in pictures + kept):
             continue
-        # size: the line height Tesseract saw, refined by the width the text spans
-        size = o.height / (font.line_height(1) / LINE_SPACING) if o.height else o.rect.height
-        natural = font.width(text, 1)
-        if natural > 0 and 0.6 * size <= o.rect.width / natural <= 1.4 * size:
-            size = o.rect.width / natural
-        size = round(size * 2) / 2 or 1
+        m = matches.get(i)
+        if m is not None:
+            line_font, size, runs = load_font(m.path), m.size, m.runs(text)
+            if m.bold_path:
+                ST.register(f"{ST.family(line_font.name)} Bold", m.bold_path)  # (for its bold runs)
+            if not any(st.bold for _, st in runs):
+                runs = None
+        else:
+            # size: the line height Tesseract saw, refined by the width the text spans
+            line_font, runs = font, None
+            size = o.height / (font.line_height(1) / LINE_SPACING) if o.height else o.rect.height
+            natural = font.width(text, 1)
+            if natural > 0 and 0.6 * size <= o.rect.width / natural <= 1.4 * size:
+                size = o.rect.width / natural
+            size = round(size * 2) / 2 or 1
         insert_khmer_text(page, pymupdf.Rect(o.rect.x0, o.rect.y0, page.rect.x1, o.rect.y1), text,
-                          font=font, size=size, wrap_text=False, baseline=o.baseline,
+                          font=line_font, size=size, wrap_text=False, baseline=o.baseline,
                           fit_width=o.rect.width, visible=False, meta={"KhmerPDFOCR": "true"},
-                          tab=getattr(o, "tab", 0.0) if "\t" in text else 0.0)
+                          tab=getattr(o, "tab", 0.0) if "\t" in text else 0.0, runs=runs)
         n += 1
     return n
 

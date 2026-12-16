@@ -19,7 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from dataclasses import replace as dataclass_replace
 from pathlib import Path
 
@@ -70,6 +70,7 @@ class OcrLine:
     height: float          # Tesseract's line height (x_size), in points
     confidence: float      # 0..100, mean of the words
     tab: float = 0.0       # a list item's text starts this far right of rect.x0 ('•' tab 'text')
+    words: list = field(default_factory=list)  # (text, Rect) of each word, page coordinates
 
 
 def _bbox(title: str) -> tuple[float, ...]:
@@ -111,12 +112,13 @@ def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) ->
         words = [(wt, w) for wt, w in words if w]
         bullet = _bullet([(w, _bbox(wt)) for wt, w in words], xsize)
         tab = (_bbox(words[1][0])[0] - x0) * scale if bullet else 0.0
-        out, confs, prev_x1 = "", [], None
+        out, confs, prev_x1, boxes = "", [], None, []
         for k, (wt, wtext) in enumerate(words):
-            wx0, _, wx1, _ = _bbox(wt)
+            wx0, wy0, wx1, wy1 = _bbox(wt)
             if bullet and k == 0:
                 out, prev_x1 = "•\t", None  # like a numbered item: bullet, tab, text
                 continue
+            boxes.append((wtext, pymupdf.Rect(ox + wx0 * scale, oy + wy0 * scale, ox + wx1 * scale, oy + wy1 * scale)))
             if prev_x1 is not None:
                 # a real gap is a space; Tesseract also splits words at tight joins
                 out += " " if wx0 - prev_x1 > 0.2 * xsize else ""
@@ -128,7 +130,8 @@ def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) ->
             continue
         lines.append(OcrLine(rect=pymupdf.Rect(ox + x0 * scale, oy + y0 * scale, ox + x1 * scale, oy + y1 * scale),
                              baseline=oy + base * scale, text=out, height=xsize * scale,
-                             confidence=sum(confs) / len(confs) if confs else 0.0, tab=tab))
+                             confidence=sum(confs) / len(confs) if confs else 0.0, tab=tab,
+                             words=boxes))
     return lines
 
 
