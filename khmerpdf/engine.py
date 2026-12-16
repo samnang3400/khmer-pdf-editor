@@ -142,6 +142,35 @@ def _covered(font: KhmerFont, ch: str) -> bool:
             or bool(font.hb_font.get_nominal_glyph(ord(ch))))
 
 
+# For symbols no Khmer font has (● ▪ ✓ …, list bullets): an English font installed on this computer
+SYMBOL_FAMILIES = ("Arial", "Segoe UI", "Calibri", "Liberation Sans", "DejaVu Sans", "Noto Sans", "FreeSans")
+
+
+@lru_cache(maxsize=1)
+def _symbol_fonts() -> tuple[tuple[str, KhmerFont], ...]:
+    found = system_latin_fonts()
+    out = []
+    for fam in SYMBOL_FAMILIES:
+        p = ST._paths.get(fam) or found.get(fam, {}).get("Regular")  # (the app registers what it found)
+        if p:
+            try:
+                out.append((fam, _cached_font(p)))
+            except Exception:
+                continue
+    return tuple(out)
+
+
+def _fallback_style(ch: str, fb: KhmerFont, st: Style) -> Style:
+    """Khmer OS for English letters; for a symbol it doesn't have either
+    (●), the first installed English font that has it."""
+    if not _covered(fb, ch):
+        for fam, f in _symbol_fonts():
+            if _covered(f, ch):
+                ST.register(fam, str(f.path))
+                return Style(fam, st.bold, st.italic, st.color)
+    return Style("Khmer OS", st.bold, st.italic, st.color)
+
+
 def with_fallback(runs: list[Run], base: KhmerFont) -> list[Run]:
     """Runs re-cut so letters the run's font doesn't have (English in
     Battambang, Siemreap...) are drawn in the fallback font instead of as
@@ -154,9 +183,8 @@ def with_fallback(runs: list[Run], base: KhmerFont) -> list[Run]:
             out.append((t, st))
             continue
         fb = fb or _cached_font(str(FALLBACK_FONT))
-        fb_style = Style("Khmer OS", st.bold, st.italic, st.color)
-        for missing, grp in __import__("itertools").groupby(t, key=lambda ch: not _covered(f, ch)):
-            out.append(("".join(grp), fb_style if missing else st))
+        for ch in t:
+            out.append((ch, st if _covered(f, ch) else _fallback_style(ch, fb, st)))
     return ST.merge(out)
 
 
@@ -379,6 +407,12 @@ def _set_resource(page_or_xref, doc: pymupdf.Document, category: str, name: str,
                     value = v
                     break
             doc.xref_set_key(owner, "Resources", value)
+        # PDF writers (Microsoft Print to PDF...) share one resource dictionary between pages:
+        # the page gets its own copy first, so what is added here isn't on the other pages too
+        for key in ("Resources", f"Resources/{category}"):
+            kind, val = doc.xref_get_key(owner, key)
+            if kind == "xref":
+                doc.xref_set_key(owner, key, doc.xref_object(int(val.split()[0]), compressed=True))
     else:
         owner = page_or_xref
     path = "Resources"
@@ -762,9 +796,15 @@ class TextLine:
 def _own_lines(page: pymupdf.Page) -> list[TextLine]:
     doc = page.parent
     out = []
-    for xref, *_ in page.get_xobjects():
+    drawn = None
+    for xref, name, invoker, _ in page.get_xobjects():
         if doc.xref_get_key(xref, "KhmerPDFLine")[1] != "true":
             continue
+        if invoker == 0:  # (resources shared with other pages list their lines too)
+            if drawn is None:
+                drawn = b"".join(doc.xref_stream(c) or b"" for c in page.get_contents())
+            if f"/{name} Do".encode() not in drawn and f"/{name}\nDo".encode() not in drawn:
+                continue
         def g(k, x=xref):  # PyMuPDF returns PDF strings already decoded
             return doc.xref_get_key(x, k)[1]
         r = pymupdf.Rect([float(v) for v in g("KhmerPDFRect").strip("[]").split()])
@@ -1154,20 +1194,33 @@ def _overlap(a: pymupdf.Rect, b: pymupdf.Rect) -> float:
     return abs(inter) / small if small > 0 and not inter.is_empty else 0.0
 
 
-def add_ocr_layer(page: pymupdf.Page, ocr_lines: list) -> int:
+def ocr_area(page: pymupdf.Page, rect: pymupdf.Rect) -> pymupdf.Rect:
+    """The part of the page to read for a box the user drew: the box, grown
+    to take in whole lines of earlier OCR it touches (so re-reading a few
+    words of a line doesn't cut the rest of the line off)."""
+    area = pymupdf.Rect(rect) & page.rect
+    for ln in _own_lines(page):
+        if ln.ocr and ln.rect.intersects(area):
+            area |= ln.rect
+    return area & page.rect
+
+
+def add_ocr_layer(page: pymupdf.Page, ocr_lines: list, area: pymupdf.Rect | None = None) -> int:
     """Add recognised lines (ocr.OcrLine) as invisible text, so a scan becomes
-    searchable and its lines editable. Earlier OCR of this page is replaced.
-    Only text that needs it is added: on a scan, and over text the PDF has
-    broken - never over text it already has right, and never over pictures
-    (photos, logos), which stay pictures. Returns the number of lines added."""
+    searchable and its lines editable. Earlier OCR of this page is replaced
+    (with `area`, a box the user drew: just the earlier OCR in it).
+    Only text that needs it is added: on a scan, over text the PDF has broken,
+    and where text is drawn as shapes (a PDF printed with its letters as
+    outlines) - never over text it already has right, and never over pictures
+    (photos, logos), which stay pictures - unless the user drew the box there.
+    Returns the number of lines added."""
     from .ocr import looks_like_text, page_images
     for ln in _own_lines(page):
-        if ln.ocr:
+        if ln.ocr and (area is None or _overlap(ln.rect, area) > 0.5):
             delete_line(page, dataclass_replace(ln, ocr=False))  # just the invisible layer
     lines = text_lines(page)
-    good = [ln for ln in lines if not (ln.garbled or ln.needs_check)]
-    broken = [ln for ln in lines if ln.garbled or ln.approx]
-    scans, pictures = page_images(page)
+    kept = [ln.rect for ln in lines if not (ln.garbled or ln.approx)]  # text the page has (right)
+    pictures = page_images(page)[1] if area is None else []
     font = default_font()
     n = 0
     heights = sorted(o.rect.height for o in ocr_lines) or [0]
@@ -1175,9 +1228,9 @@ def add_ocr_layer(page: pymupdf.Page, ocr_lines: list) -> int:
         text = o.text.strip()
         if not looks_like_text(text) or o.rect.height < max(4.0, 0.4 * heights[len(heights) // 2]):
             continue  # junk: symbols, or specks too small to be a line of text
-        if any(_overlap(o.rect, r) > 0.3 for r in pictures + [g.rect for g in good]):
-            continue
-        if not any(_overlap(o.rect, r) > 0.5 for r in scans) and not any(_overlap(o.rect, b.rect) > 0.3 for b in broken):
+        if len(text) > 3 and o.rect.height > 1.5 * o.rect.width:
+            continue  # a sideways line: a rotated label or a stripe read as letters
+        if any(_overlap(o.rect, r) > 0.3 for r in pictures + kept):
             continue
         # size: the line height Tesseract saw, refined by the width the text spans
         size = o.height / (font.line_height(1) / LINE_SPACING) if o.height else o.rect.height
@@ -1187,7 +1240,8 @@ def add_ocr_layer(page: pymupdf.Page, ocr_lines: list) -> int:
         size = round(size * 2) / 2 or 1
         insert_khmer_text(page, pymupdf.Rect(o.rect.x0, o.rect.y0, page.rect.x1, o.rect.y1), text,
                           font=font, size=size, wrap_text=False, baseline=o.baseline,
-                          fit_width=o.rect.width, visible=False, meta={"KhmerPDFOCR": "true"})
+                          fit_width=o.rect.width, visible=False, meta={"KhmerPDFOCR": "true"},
+                          tab=getattr(o, "tab", 0.0) if "\t" in text else 0.0)
         n += 1
     return n
 

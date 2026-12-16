@@ -69,11 +69,26 @@ class OcrLine:
     text: str
     height: float          # Tesseract's line height (x_size), in points
     confidence: float      # 0..100, mean of the words
+    tab: float = 0.0       # a list item's text starts this far right of rect.x0 ('•' tab 'text')
 
 
 def _bbox(title: str) -> tuple[float, ...]:
     m = re.search(r"bbox (\d+) (\d+) (\d+) (\d+)", title)
     return tuple(float(v) for v in m.groups()) if m else (0, 0, 0, 0)
+
+
+# What Tesseract makes of a round or square bullet: "e", "G", "©", "@"... A
+# first "word" of one such character with a wide gap after it is a bullet.
+BULLET_LOOKALIKES = set("eoOGQ0©®@«»*°¢€•●○■□▪◦·")
+BULLET_GAP = 0.5  # (of the line's x-height) the gap a bullet leaves before its text
+
+
+def _bullet(words: list[tuple[str, tuple[float, ...]]], xsize: float) -> bool:
+    if len(words) < 2:
+        return False
+    (t0, b0), (t1, b1) = words[0], words[1]
+    return (len(t0) == 1 and t0 in BULLET_LOOKALIKES and b0[2] - b0[0] <= 1.2 * xsize
+            and b1[0] - b0[2] >= BULLET_GAP * xsize and not t1[:1].islower())
 
 
 def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) -> list[OcrLine]:
@@ -92,12 +107,16 @@ def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) ->
         m = re.search(r"x_size ([\d.]+)", t)
         xsize = float(m.group(1)) if m else y1 - y0
         words = re.findall(r"<span class='ocrx_word'[^>]*title='([^']*)'[^>]*>(.*?)</span>", part, re.S)
+        words = [(wt, html.unescape(re.sub(r"<[^>]+>", "", wtext)).strip()) for wt, wtext in words]
+        words = [(wt, w) for wt, w in words if w]
+        bullet = _bullet([(w, _bbox(wt)) for wt, w in words], xsize)
+        tab = (_bbox(words[1][0])[0] - x0) * scale if bullet else 0.0
         out, confs, prev_x1 = "", [], None
-        for wt, wtext in words:
-            wtext = html.unescape(re.sub(r"<[^>]+>", "", wtext)).strip()
-            if not wtext:
-                continue
+        for k, (wt, wtext) in enumerate(words):
             wx0, _, wx1, _ = _bbox(wt)
+            if bullet and k == 0:
+                out, prev_x1 = "•\t", None  # like a numbered item: bullet, tab, text
+                continue
             if prev_x1 is not None:
                 # a real gap is a space; Tesseract also splits words at tight joins
                 out += " " if wx0 - prev_x1 > 0.2 * xsize else ""
@@ -109,14 +128,16 @@ def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) ->
             continue
         lines.append(OcrLine(rect=pymupdf.Rect(ox + x0 * scale, oy + y0 * scale, ox + x1 * scale, oy + y1 * scale),
                              baseline=oy + base * scale, text=out, height=xsize * scale,
-                             confidence=sum(confs) / len(confs) if confs else 0.0))
+                             confidence=sum(confs) / len(confs) if confs else 0.0, tab=tab))
     return lines
 
 
 def recognize(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_DPI) -> list[OcrLine]:
     """OCR a page (or part of it). Raises RuntimeError if Tesseract is missing."""
-    png = render(page, clip, dpi)
-    return run(png, dpi, clip.tl if clip else (0, 0))
+    if clip is not None:
+        png, origin = area_image(page, clip, dpi)
+        return run(png, dpi, origin, AREA_PSM)
+    return run(render(page, None, dpi), dpi)
 
 
 def render(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_DPI) -> bytes:
@@ -124,13 +145,31 @@ def render(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_
     return page.get_pixmap(dpi=dpi, clip=clip, alpha=False, colorspace=pymupdf.csGRAY).tobytes("png")
 
 
-def run(png: bytes, dpi: int = OCR_DPI, origin=(0, 0)) -> list[OcrLine]:
+AREA_PAD = 24   # white pixels around a box's picture: Tesseract misses text touching the edge
+AREA_PSM = 6    # a box is read as one block of text (whole pages: automatic layout)
+
+
+def area_image(page: pymupdf.Page, clip: pymupdf.Rect, dpi: int = OCR_DPI) -> tuple[bytes, tuple[float, float]]:
+    """(png, origin) for OCR of a box drawn on the page (as displayed), with
+    a white margin; `origin` is where the picture's corner is on the page."""
+    clip = pymupdf.Rect(clip) & page.rect
+    src = page.get_pixmap(dpi=dpi, clip=clip, alpha=False, colorspace=pymupdf.csGRAY)  # (clip: as displayed)
+    pad = AREA_PAD
+    out = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, src.width + 2 * pad, src.height + 2 * pad), False)
+    out.clear_with(255)
+    src.set_origin(pad, pad)
+    out.copy(src, pymupdf.IRect(pad, pad, pad + src.width, pad + src.height))
+    k = 72 / dpi
+    return out.tobytes("png"), (clip.x0 - pad * k, clip.y0 - pad * k)
+
+
+def run(png: bytes, dpi: int = OCR_DPI, origin=(0, 0), psm: int = 3) -> list[OcrLine]:
     exe = find_tesseract()
     if not exe:
         raise RuntimeError("Tesseract OCR was not found.")
     langs = LANGS if (tessdata_dir() / "eng.traineddata").is_file() else "khm"
     cmd = [exe, "stdin", "stdout", "-l", langs, "--tessdata-dir", str(tessdata_dir()), "--dpi", str(dpi),
-           "--psm", "3", "-c", "tessedit_create_hocr=1", "-c", "tessedit_create_txt=0"]
+           "--psm", str(psm), "-c", "tessedit_create_hocr=1", "-c", "tessedit_create_txt=0"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flashing up on Windows
     res = subprocess.run(cmd, input=png, capture_output=True, timeout=300, creationflags=flags)
     if res.returncode != 0:

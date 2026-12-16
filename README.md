@@ -137,7 +137,10 @@ Lines written by the app also store their own text, font, size and colour, so ed
 - **Legacy fonts → Unicode**: text in Limon (S1, R1, F1…), ABC-TEXT, Truth, Baidok, Khek and FK fonts is
   converted to Unicode Khmer when you edit it; **Convert to Unicode** rewrites all of it in a Unicode
   font, in place, so it can be searched and copied
-- **Recognize Text (OCR)** for scanned pages (this page or all pages): the recognised text becomes an
+- **Recognize Area (R)**: drag a box over just the words you need and only that part is read with OCR,
+  then click the text to edit it (re-reading part of an OCR line reads the whole line again)
+- **Recognize Text (OCR)** for scanned pages and pages whose letters are drawn as shapes (this page or
+  all pages): the recognised text becomes an
   invisible, searchable layer, and each line can be edited (the scanned text is painted out with the
   paper colour). Tesseract's usual Khmer mistakes are put right against the Khmer word list
   (ះ read as ៖, ៗ as ១, ត for គ, a dropped ុ/ួ...), and ornaments and specks read as letters are
@@ -232,10 +235,10 @@ tool that installs MSI files. It installs for all users into `C:\Program Files\K
 Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
 
 ```
-msiexec /i KhmerPDF-0.7.13-x64.msi /qn                     # silent install
-msiexec /i KhmerPDF-0.7.13-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
-msiexec /i KhmerPDF-0.7.13-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF / Reduce file size
-msiexec /x KhmerPDF-0.7.13-x64.msi /qn                     # remove
+msiexec /i KhmerPDF-0.7.14-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.14-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /i KhmerPDF-0.7.14-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF / Reduce file size
+msiexec /x KhmerPDF-0.7.14-x64.msi /qn                     # remove
 ```
 
 Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
@@ -243,7 +246,7 @@ install updates itself (users usually can't install software): **Check for Updat
 is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
 
 Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
-`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.13` after the PyInstaller build.
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.14` after the PyInstaller build.
 
 ## Building for Linux
 
@@ -267,8 +270,8 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.13      # needs appimagetool on PATH (or APPIMAGETOOL=...)
-installer/linux/build-deb.sh 0.7.13
+installer/linux/build-appimage.sh 0.7.14      # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-deb.sh 0.7.14
 ```
 
 An AppImage only runs on systems with the same or newer glibc as the PC that built it, so build on
