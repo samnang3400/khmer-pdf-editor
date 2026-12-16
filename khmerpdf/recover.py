@@ -1164,6 +1164,23 @@ def _keep_list_markers(seg: dict, cuts: list[float]) -> list[float]:
     return keep
 
 
+LIST_GAP_EM = 0.6  # a bullet or number this far from its text was lined up with a tab
+
+
+def _list_tab(seg: dict) -> None:
+    """A line starting with a bullet or number set apart from its text ('●'
+    tab 'text', as Word writes lists): the text's start is kept as the tab,
+    whether or not the gap is wide enough to look like a table column."""
+    if "tab_x" in seg:
+        return
+    gl = [g for g in sorted(seg["glyphs"], key=lambda g: g[2][0]) if not _blank(g)]
+    for i in range(1, min(len(gl), 5)):
+        if gl[i][2][0] - max(g[2][2] for g in gl[:i]) > LIST_GAP_EM * gl[i][5]:
+            if _LIST_MARKER.match("".join(g[4] for g in gl[:i])):
+                seg["tab_x"] = gl[i][2][0]
+            return
+
+
 JOIN_GAP_EM = 8.0  # widest justified gap rejoined
 
 
@@ -1294,6 +1311,7 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
     segments = _rejoin_justified(_split_columns(segments), rules)
     for seg in segments:
         seg["glyphs"] = _invisible_spaces(seg["glyphs"])
+        _list_tab(seg)
 
     # 3. decode each segment
     out: list[FoundLine] = []
