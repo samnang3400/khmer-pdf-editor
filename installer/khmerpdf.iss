@@ -2,7 +2,7 @@
 ; Build:  iscc /DAppVersion=0.1.0 installer\khmerpdf.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.7.12"
+  #define AppVersion "0.7.13"
 #endif
 #define AppName "KhmerPDF Editor"
 #define AppExe "KhmerPDF.exe"
@@ -32,7 +32,7 @@ ChangesAssociations=yes
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 Name: "openwith"; Description: "Add KhmerPDF Editor to ""Open with"" for PDF files"; GroupDescription: "Integration:"
-Name: "combinemenu"; Description: "Add ""Combine into PDF"" to the right-click menu of PDF files and pictures"; GroupDescription: "Integration:"
+Name: "combinemenu"; Description: "Add ""Combine into PDF"" and ""Reduce file size"" to the right-click menu of PDF files and pictures"; GroupDescription: "Integration:"
 
 [Files]
 Source: "..\dist\KhmerPDF\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -55,6 +55,11 @@ Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Combine\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --combine ""%1"""; Tasks: combinemenu
+; Right-click PDF files → Reduce file size: a small window saves a smaller copy next to each.
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Reduce file size"; Flags: uninsdeletekey; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu
+Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --reduce ""%1"""; Tasks: combinemenu
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MUIVerb"; ValueData: "Combine into PDF"; Flags: uninsdeletekey; Tasks: combinemenu
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#AppExe},0"; Tasks: combinemenu
 Root: HKA; Subkey: "Software\Classes\SystemFileAssociations\.jpg\shell\KhmerPDF.Combine"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: combinemenu

@@ -1,0 +1,13 @@
+# Dolphin (KDE): right-click PDF files → Reduce file size.
+# Installed by the .deb into /usr/share/kio/servicemenus/.
+[Desktop Entry]
+Type=Service
+MimeType=application/pdf;
+Actions=reducePdfSize
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Priority=TopLevel
+
+[Desktop Action reducePdfSize]
+Name=Reduce file size
+Icon=khmerpdf
+Exec=/usr/bin/khmerpdf --reduce %F

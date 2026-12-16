@@ -37,6 +37,8 @@ from . import pagework as PW
 from . import images as I
 from . import export as X
 from . import compress as Z
+from . import pagetools as PT
+from . import protect as PR
 from .compress_window import CompressDialog
 from .annots import Annot
 from .recover import page_rules
@@ -77,7 +79,7 @@ WHEEL_FLIP = 120  # wheel movement past the end of a page that turns to the next
 # with "Reading the page…", and fills in when the helper is done
 PAGE_WAIT = float(os.environ.get("KHMERPDF_PAGE_WAIT", "0.15"))
 DOC_STATE = ("doc", "path", "page_no", "zoom", "undo_stack", "redo_stack", "dirty", "search_hits", "_dismissed",
-             "untitled")
+             "untitled", "protection")
 
 
 def resource_path(*parts: str) -> Path:
@@ -1262,6 +1264,7 @@ class MainWindow(QMainWindow):
         self.path: str | None = None
         self.untitled = ""  # a new document that hasn't been saved yet: where Save suggests saving it
         self.page_no = 0
+        self.protection = None  # (password, permissions) of a password-protected PDF: Save keeps them
         self.zoom = 1.0
         self.undo_stack: list[tuple[bytes, int]] = []
         self.redo_stack: list[tuple[bytes, int]] = []
@@ -1424,6 +1427,13 @@ class MainWindow(QMainWindow):
         menu.addAction(self.save_as_act)
         menu.addAction(self.export_act)
         menu.addAction(self.compress_act)
+        self.password_act = self._act("Protect with Password…", lambda: PR.protect(self), "lock", None,
+                                      "Lock the PDF: it asks for a password when opened")
+        self.unprotect_act = self._act("Remove Password…", lambda: PR.unprotect(self), None, None,
+                                       "Take the password off this PDF")
+        menu.addSeparator()
+        menu.addAction(self.password_act)
+        menu.addAction(self.unprotect_act)
         save_btn.setMenu(menu)
         save_btn.setPopupMode(QToolButton.MenuButtonPopup)
         tb.addWidget(save_btn)
@@ -1631,6 +1641,13 @@ class MainWindow(QMainWindow):
             None,
             a("Delete Page…", self.delete_pages, None, None, "Remove the selected pages"),
         ]
+        self.numbers_act = a("Page Numbers…", lambda: PT.page_numbers(self), None, None,
+                             "Number the pages (១ ២ ៣ or 1 2 3)")
+        self.watermark_act = a("Watermark…", lambda: PT.watermark(self), None, None,
+                               "Put text (DRAFT, សម្ងាត់...) or a logo across the pages")
+        self.split_act = a("Split into Files…", lambda: PT.split(self), None, None,
+                           "Save the pages as several PDF files: every N pages or by ranges")
+        self.doc_page_acts = [self.numbers_act, self.watermark_act, None, self.split_act]
         self.about_act = a("About KhmerPDF Editor", self.about)
         self.update_act = a("Check for Updates…", lambda: self.check_updates(quiet=False))
         self.auto_update_act = a("Check for Updates Automatically", lambda on: self.settings.setValue("update/auto", on),
@@ -1648,6 +1665,8 @@ class MainWindow(QMainWindow):
         self.zoom_out_act = a("Zoom Out", lambda: self.set_zoom(self.zoom / 1.2))
         self.zoom_100_act = a("Actual Size", lambda: self.set_zoom(1.0), None, "Ctrl+0")
         self.fit_act = a("Fit Width", self.fit_width)
+        self.full_act = a("Full Screen", self.toggle_full_screen, None, "F11",
+                          "Fill the whole screen (F11 again to leave)")
         self.find_act = a("Find…", lambda: (self.find_box.setFocus(), self.find_box.selectAll()))
         self.find_act.setShortcut("")  # Ctrl+F is already on another action; just show it
         self.find_act.setText("Find…\tCtrl+F")
@@ -1666,11 +1685,12 @@ class MainWindow(QMainWindow):
         self.recent_menu = QMenu("Open Recent")
         self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
         menu("&File", [self.open_act, self.recent_menu, self.combine_act, None, self.save_act, self.save_as_act,
-                       self.export_act, self.compress_act, None, self.print_act, self.preview_act, None, self.close_tab_act, self.quit_act])
+                       self.export_act, self.compress_act, None, self.password_act, self.unprotect_act, None,
+                       self.print_act, self.preview_act, None, self.close_tab_act, self.quit_act])
         menu("&Edit", [self.undo_act, self.redo_act, None, self.find_act, self.delete_act, self.replace_img_act])
         menu("&View", [self.sidebar_act, None, self.zoom_in_act, self.zoom_out_act, self.zoom_100_act,
-                       self.fit_act, None, self.next_tab_act, self.prev_tab_act])
-        self.pages_menu = menu("&Pages", [self.organize_act, None, *self.page_acts])
+                       self.fit_act, self.full_act, None, self.next_tab_act, self.prev_tab_act])
+        self.pages_menu = menu("&Pages", [self.organize_act, None, *self.page_acts, None, *self.doc_page_acts])
         menu("&Insert", [self.mode_actions["add"], self.insert_pic_act, self.sign_act, self.mode_actions["tick"],
                          self.mode_actions["note"]])
         menu("&Tools", [*self.mode_actions.values(), None, self.sign_act, self.insert_zwsp_act, None,
@@ -2114,12 +2134,14 @@ class MainWindow(QMainWindow):
             self._update_banner()
 
     def _doc_controls(self, on: bool):
-        for a in (self.save_act, self.save_as_act, self.export_act, self.compress_act, self.close_tab_act,
+        for a in (self.save_act, self.save_as_act, self.export_act, self.compress_act, self.password_act,
+                  self.close_tab_act,
                   self.next_tab_act, self.prev_tab_act,
                   self.ocr_act, self.ocr_all_act, self.limon_act,
                   self.print_act, self.preview_act, self.sign_act, self.insert_pic_act, self.organize_act,
                   *self.mode_actions.values(),
-                  *[x for x in getattr(self, "page_acts", []) if x]):
+                  *[x for x in getattr(self, "page_acts", []) if x],
+                  *[x for x in getattr(self, "doc_page_acts", []) if x]):
             a.setEnabled(on)
         for w in self._nav + self._nav_gaps:
             w.setVisible(on)
@@ -2239,6 +2261,24 @@ class MainWindow(QMainWindow):
         for path in paths:
             self.open_file(path)
 
+    def bring_files(self, paths: list[str]):
+        """Files another copy of the app handed over (opened from the file manager): open them
+        as tabs and come to the front."""
+        for p in paths:
+            if os.path.isfile(p):
+                self.open_file(p)
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def toggle_full_screen(self):
+        if self.isFullScreen():
+            self.showMaximized()
+        else:
+            self.showFullScreen()
+
     def open_file(self, path: str):
         """Open `path` in a new tab (or switch to its tab if it is already open). A picture
         becomes a new, unsaved PDF with it as the page."""
@@ -2254,20 +2294,34 @@ class MainWindow(QMainWindow):
         try:
             data = Path(path).read_bytes()
             doc = pymupdf.open(stream=data, filetype="pdf")  # in memory: no file lock on Windows
+            protection = None
             if doc.needs_pass:
-                QMessageBox.warning(self, APP_NAME, "Password-protected PDFs are not supported yet.")
-                return
+                protection = self._unlock(doc, Path(path).name)
+                if protection is None:
+                    return
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not open the file:\n{exc}")
             return
         self._add_recent(path)
-        self._new_tab(doc, path)
+        self._new_tab(doc, path, protection=protection)
 
-    def _new_tab(self, doc: pymupdf.Document, path: str | None, untitled: str = ""):
+    def _unlock(self, doc: pymupdf.Document, name: str):
+        """Ask for a protected PDF's password: (password, permissions), or None if not given."""
+        prompt = f"“{name}” is protected. Password:"
+        while True:
+            pw, ok = QInputDialog.getText(self, "Password", prompt, QLineEdit.Password)
+            if not ok:
+                return None
+            if pw and doc.authenticate(pw):
+                return pw, doc.permissions
+            prompt = f"That password is not right. Password for “{name}”:"
+
+    def _new_tab(self, doc: pymupdf.Document, path: str | None, untitled: str = "", protection=None):
         """Show `doc` in a new tab. With no `path` it is a new, unsaved document; Save suggests `untitled`."""
         self._close_inline(save=True)
         self._stash()
         self.doc, self.path, self.page_no, self.untitled = doc, path, 0, untitled
+        self.protection = protection
         self.undo_stack, self.redo_stack = [], []
         self.dirty = not path
         self.search_hits = []
@@ -3483,7 +3537,10 @@ class MainWindow(QMainWindow):
         try:
             fd, tmp = tempfile.mkstemp(suffix=".pdf", dir=str(Path(path).parent))
             os.close(fd)
-            self.doc.save(tmp, garbage=3, deflate=True)
+            if self.protection:  # still asks for its password
+                self.doc.save(tmp, **PR.locked(*self.protection))
+            else:
+                self.doc.save(tmp, garbage=3, deflate=True)
             os.replace(tmp, path)
         except Exception as exc:
             QMessageBox.critical(self, APP_NAME, f"Could not save:\n{exc}")
@@ -3506,11 +3563,14 @@ class MainWindow(QMainWindow):
 
     def _update_title(self):
         name = Path(self.path or self.untitled).name if self.doc and (self.path or self.untitled) else "No document"
-        self.setWindowTitle(f"{'• ' if self.dirty else ''}{name} — {APP_NAME} {__version__}")
+        locked = " (protected)" if self.doc and self.protection else ""
+        self.setWindowTitle(f"{'• ' if self.dirty else ''}{name}{locked} — {APP_NAME} {__version__}")
+        if hasattr(self, "unprotect_act"):
+            self.unprotect_act.setEnabled(bool(self.doc and self.protection))
         i = self.tab_bar.currentIndex()
         if self.doc and i >= 0:
             self.tab_bar.setTabText(i, f"{'• ' if self.dirty else ''}{name}")
-            self.tab_bar.setTabToolTip(i, self.path or "")
+            self.tab_bar.setTabToolTip(i, (self.path or "") + ("\nProtected with a password" if self.protection else ""))
 
     # ---- window events --------------------------------------------------
     def closeEvent(self, e):
@@ -3545,18 +3605,48 @@ def use_desktop_file_picker():
 
 def main():
     combine, files = G.parse_args(sys.argv[1:])
+    reduce = "--reduce" in sys.argv[1:]  # right-click PDFs → Reduce file size
+    gather_name = G.NAME + "-reduce" if reduce else G.NAME
     collect_lock = None
-    if combine and len(files) == 1:  # Windows Explorer: one copy of the app per selected file
-        collect_lock = G.lock()
-        if collect_lock is None and G.send(files):
-            return  # handed to the copy that shows the Combine window
+    if (combine or reduce) and len(files) == 1:  # Windows Explorer: one copy of the app per selected file
+        collect_lock = G.lock(gather_name)
+        if collect_lock is None and G.send(files, gather_name):
+            return  # handed to the copy that shows the Combine (or Reduce) window
+    running = None
+    if not combine and not reduce:  # one window: a file opened while the app runs becomes a tab there
+        from . import instance as IN
+        running = IN.lock()
+        if running is None and IN.hand_over(files):
+            return
     use_desktop_file_picker()
     QApplication.setApplicationName(APP_NAME)
     QApplication.setOrganizationName("KhmerPDF")
     QApplication.setDesktopFileName("khmerpdf")  # Linux: the taskbar icon comes from khmerpdf.desktop
     app = QApplication(sys.argv)
+    if reduce:  # just the Reduce File Size window, not the editor
+        from .reduce_files import reduce_files
+        if collect_lock:
+            collector = G.Collector(files, collect_lock, name=gather_name)
+            collector.done.connect(lambda fs: (reduce_files(fs), app.quit()))
+            code = app.exec()
+        else:
+            reduce_files(files)
+            code = 0
+        sys.exit(code)
+    early: list = []
+    listener = None
+    if running is not None:  # listen at once: files handed over while the window is still being made wait
+        listener = IN.Listener()
+        listener.opened.connect(early.extend)
     win = MainWindow()
-    win.show()
+    win.showMaximized()
+    if listener is not None:
+        win.instance_lock, win.listener = running, listener
+        listener.opened.disconnect()
+        listener.opened.connect(win.bring_files)
+        app.aboutToQuit.connect(listener.close)
+        if early:
+            QTimer.singleShot(0, lambda: win.bring_files(list(early)))
     if combine and files:  # right-click → Combine into PDF
         if collect_lock:
             win.collector = G.Collector(files, collect_lock)

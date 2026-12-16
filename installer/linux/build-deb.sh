@@ -19,6 +19,8 @@ fm="$here/filemanagers"
 install -Dm644 "$fm/khmerpdf-combine.py" "$root/usr/share/nautilus-python/extensions/khmerpdf-combine.py"
 install -Dm644 "$fm/khmerpdf-combine.nemo_action" "$root/usr/share/nemo/actions/khmerpdf-combine.nemo_action"
 install -Dm644 "$fm/khmerpdf-combine.desktop" "$root/usr/share/kio/servicemenus/khmerpdf-combine.desktop"
+install -Dm644 "$fm/khmerpdf-reduce.nemo_action" "$root/usr/share/nemo/actions/khmerpdf-reduce.nemo_action"
+install -Dm644 "$fm/khmerpdf-reduce.desktop" "$root/usr/share/kio/servicemenus/khmerpdf-reduce.desktop"
 python3 - "$root/usr/share/icons/hicolor/256x256/apps/khmerpdf.png" <<'PY'
 import sys
 from PySide6.QtGui import QImage
