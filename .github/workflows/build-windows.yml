@@ -36,9 +36,10 @@ jobs:
           "KHMERPDF_TESSERACT=$PWD\build-deps\tesseract\tesseract.exe" | Out-File -Append $env:GITHUB_ENV
 
       - name: Run tests
+        timeout-minutes: 20  # a test stuck on a dialog fails the build instead of running for hours
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests
+        run: python -m pytest -q -o faulthandler_timeout=300 tests
 
       - name: Version
         id: ver

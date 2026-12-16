@@ -141,7 +141,7 @@ def test_split_into_files(win, tmp_path, monkeypatch):
     monkeypatch.setattr(PT, "done", lambda win, text, path, folder=False: said.append(text))
     PT.split(win)
     assert sorted(os.listdir(out)) == ["doc (pages 1-3).pdf", "doc (pages 4).pdf"]
-    assert pymupdf.open(out / "doc (pages 1-3).pdf").page_count == 3 and said
+    assert pymupdf.open(stream=(out / "doc (pages 1-3).pdf").read_bytes(), filetype="pdf").page_count == 3 and said
 
 
 def test_reduce_files_from_the_file_manager(qapp, tmp_path):

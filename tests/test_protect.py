@@ -69,7 +69,7 @@ def test_protect_open_and_keep_the_password(win, tmp_path, monkeypatch):
     monkeypatch.setattr(PR.QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "locked.pdf"), ""))
     monkeypatch.setattr(PR.QMessageBox, "information", lambda *a, **k: None)
     PR.protect(win)
-    doc = pymupdf.open(tmp_path / "locked.pdf")
+    doc = pymupdf.open(stream=(tmp_path / "locked.pdf").read_bytes(), filetype="pdf")
     assert doc.needs_pass and doc.authenticate("1234") and not doc.permissions & pymupdf.PDF_PERM_COPY
     assert win.path.endswith("locked.pdf") and "(protected)" in win.windowTitle()
     assert win.unprotect_act.isEnabled()
@@ -81,12 +81,12 @@ def test_protect_open_and_keep_the_password(win, tmp_path, monkeypatch):
     assert win.doc and win.protection[0] == "1234"
     win.dirty = True
     assert win.save()
-    again = pymupdf.open(tmp_path / "locked.pdf")
+    again = pymupdf.open(stream=(tmp_path / "locked.pdf").read_bytes(), filetype="pdf")
     assert again.needs_pass and again.authenticate("1234") and not again.permissions & pymupdf.PDF_PERM_COPY
     # Remove Password
     monkeypatch.setattr(PR.QMessageBox, "question", lambda *a, **k: PR.QMessageBox.Yes)
     PR.unprotect(win)
-    assert not pymupdf.open(tmp_path / "locked.pdf").needs_pass
+    assert not pymupdf.open(stream=(tmp_path / "locked.pdf").read_bytes(), filetype="pdf").needs_pass
     assert not win.unprotect_act.isEnabled() and "(protected)" not in win.windowTitle()
 
 
