@@ -135,6 +135,30 @@ class Helper(QObject):
         msg = ("page", rid, t, n, zoom, analyse) if kind == "page" else ("thumb", rid, t, n, zoom)
         return rid if self._send(msg) else None
 
+    def job(self, doc, name: str, **kw) -> int | None:
+        """Have export.<name>(doc, **kw) done (doc as it is now); the answer's rid, or None if the helper can't."""
+        if not self.usable():
+            return None
+        t = token(doc)
+        if self.key != t:
+            if not self._send(("doc", t, _bytes(doc, t))):
+                return None
+            self.key = t
+        rid = next(_rids)
+        return rid if self._send(("job", rid, t, name, kw)) else None
+
+    def restart(self):
+        """Stop whatever it's doing (a job the user cancelled) and start afresh."""
+        proc = self.proc
+        self.ok = False
+        if proc is not None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        if os.environ.get("KHMERPDF_NO_HELPERS") != "1":
+            self._start()
+
     def wait(self, rid: int, timeout: float) -> dict | None:
         """The answer to rid if it comes within `timeout` seconds."""
         deadline = time.monotonic() + timeout

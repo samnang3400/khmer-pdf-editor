@@ -27,7 +27,9 @@ Lines written by the app also store their own text, font, size and colour, so ed
   recent files and a light/dark interface that follows the system setting. Scrolling on past the end
   of a page turns to the next one
 - **Several documents at once**, each in its own tab with its own undo history (Ctrl+Tab switches,
-  Ctrl+W closes; you're asked to save changed ones)
+  Ctrl+W closes; you're asked to save changed ones). Opening a PDF from the file manager while the app is
+  running adds it as a tab in the open window (which comes to the front) instead of starting another copy.
+  The window opens maximized; **F11** (View → Full Screen) fills the whole screen
 - **Edit Text**: click any line or paragraph and edit it right on the page (Enter = save, Shift+Enter =
   new line, Esc = cancel, clicking elsewhere saves). Text from broken Khmer PDFs is recovered first.
   An edited line keeps the original's width (justified paragraphs keep their right edge). Drag the
@@ -60,7 +62,25 @@ Lines written by the app also store their own text, font, size and colour, so ed
   (or double-click) and delete. A picture shared with other pages (a header logo) only changes on this page
 - **Pages**: insert a blank page, insert the pages of another PDF (merge), extract pages to a new PDF
   (split), duplicate, delete, rotate and move pages; drag thumbnails to reorder them, Ctrl/Shift-click
-  to work on several pages at once (Pages menu, or right-click the page list)
+  to work on several pages at once (Pages menu, or right-click the page list). **Split into Files** saves
+  every N pages, or each range (`1-3, 4-8, 9-`), as its own PDF
+- **Page Numbers** (Pages menu): ១ ២ ៣, 1 2 3, ទំព័រ ១ នៃ ១០, Page 1 of 10 or - 1 -, at the top or bottom
+  (left, centre, right), from any first number, on all pages or a range (e.g. `2-` to leave out the cover).
+  They're added as text, so they can be edited like other text; Ctrl+Z takes them all off
+- **Watermark** (Pages menu): text (DRAFT, សម្ងាត់, COPY…) or a picture such as the school logo, across the
+  page or straight, in grey, red, blue or black, as faint or strong as you like, on top of the page or
+  behind its text
+- **Reduce File Size** (File menu): saves a smaller copy. Pictures are made lighter (Smallest 96 dpi, Small
+  150 dpi for email, or Good for printing 300 dpi) and unused data removed; text, drawings and fonts stay
+  as they are, so the text can still be edited and searched. Photo-heavy files shrink a lot (a 60 MB
+  brochure → 6 MB); files that are mostly text or drawings very little. Also **right-click → Reduce file
+  size** on PDFs in the file manager: a small window saves "name (smaller).pdf" next to each
+- **Save As Other** (File menu): the pages as **pictures** (JPEG, PNG or TIFF at 96–600 dpi, one file per
+  page; right-click a page → Save Page as Picture), or the text as a **.txt** file with Khmer as Unicode,
+  including text recovered from old fonts (Limon…)
+- **Protect with Password** (File menu): the PDF asks for the password whenever it's opened (AES-256, in
+  any PDF reader), optionally without printing, copying or changes. The app opens protected PDFs (it asks
+  for the password) and Save keeps them protected; **Remove Password** takes it off
 - **Combine Files into PDF** (File menu): put several PDF files and pictures together into one new PDF;
   each picture becomes a page. Add files (or drop them on the list), drag them into order, and type which
   pages of a file to use (e.g. `1-3, 5`) or leave it at All. The open document goes in first, as it is
@@ -71,7 +91,7 @@ Lines written by the app also store their own text, font, size and colour, so ed
   picture), Letter, or a page exactly the picture's size — chosen in the Combine window and remembered.
   JPG and PNG are stored as they are, with no loss of quality. iPhone HEIC photos aren't supported (share
   them as JPG). **Insert Pages from PDF or Picture** adds pictures or PDFs to the open document
-- **Right-click → Combine into PDF** in the file manager: select PDF files and pictures, right-click, and the
+- **Right-click → Combine into PDF** (and **Reduce file size** for PDFs) in the file manager: select PDF files and pictures, right-click, and the
   Combine window opens with them listed. Windows Explorer (Windows 11: under *Show more options*), Files
   (Nautilus, on Ubuntu and Zorin: restart it once with `nautilus -q` after installing), Nemo (Mint) and
   Dolphin (KDE). Installed by the setup, the MSI and the .deb (not the AppImage). Explorer starts one copy
@@ -198,10 +218,10 @@ tool that installs MSI files. It installs for all users into `C:\Program Files\K
 Start-menu shortcut, a desktop shortcut and *Open with* for PDFs (it doesn't take over the default PDF app).
 
 ```
-msiexec /i KhmerPDF-0.7.11-x64.msi /qn                     # silent install
-msiexec /i KhmerPDF-0.7.11-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
-msiexec /i KhmerPDF-0.7.11-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF
-msiexec /x KhmerPDF-0.7.11-x64.msi /qn                     # remove
+msiexec /i KhmerPDF-0.7.12-x64.msi /qn                     # silent install
+msiexec /i KhmerPDF-0.7.12-x64.msi /qn DESKTOPSHORTCUT=0   # without the desktop shortcut
+msiexec /i KhmerPDF-0.7.12-x64.msi /qn COMBINEMENU=0      # without right-click → Combine into PDF / Reduce file size
+msiexec /x KhmerPDF-0.7.12-x64.msi /qn                     # remove
 ```
 
 Deploying the next version's MSI upgrades it in place. A copy installed this way doesn't check for or
@@ -209,7 +229,7 @@ install updates itself (users usually can't install software): **Check for Updat
 is available and that IT updates the app. Don't mix it with the per-user setup `.exe` on the same PC.
 
 Built by `.github/workflows/build-windows.yml` from `installer/msi/` (WiX 5):
-`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.11` after the PyInstaller build.
+`dotnet build installer\msi\KhmerPDF.wixproj -c Release -p:ProductVersion=0.7.12` after the PyInstaller build.
 
 ## Building for Linux
 
@@ -233,8 +253,8 @@ sudo apt install tesseract-ocr patchelf libxcb-cursor0
 pip install -r requirements-dev.txt
 installer/linux/bundle-tesseract.sh          # optional, for OCR: copies tesseract into build-deps/
 pyinstaller --noconfirm khmerpdf.spec
-installer/linux/build-appimage.sh 0.7.11      # needs appimagetool on PATH (or APPIMAGETOOL=...)
-installer/linux/build-deb.sh 0.7.11
+installer/linux/build-appimage.sh 0.7.12      # needs appimagetool on PATH (or APPIMAGETOOL=...)
+installer/linux/build-deb.sh 0.7.12
 ```
 
 An AppImage only runs on systems with the same or newer glibc as the PC that built it, so build on

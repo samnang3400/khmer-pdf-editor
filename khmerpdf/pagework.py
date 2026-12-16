@@ -34,8 +34,9 @@ def serve(conn) -> None:
     ("doc", key, bytes)                  - the document as it is now
     ("page", rid, key, n, zoom, analyse) - page n's picture (and its analysis)
     ("thumb", rid, key, n, zoom)         - page n's picture, small
+    ("job", rid, key, name, kwargs)      - export.run(doc, name, kwargs): saving as pictures, text...
     ("quit",)
-    with {"rid", "key", "n", "zoom", "picture", "analysis"} or {"rid", "error"}.
+    with {"rid", "key", "n", "zoom", "picture", "analysis"}, {"rid", "key", "result"} or {"rid", "error"}.
     Only the newest "page" request is answered: the window has moved on from older
     ones. Thumbnails are answered in order."""
     doc, key = None, None
@@ -75,6 +76,12 @@ def _answer(doc, key, msg) -> dict:
     kind, rid, want, n, zoom = msg[:5]
     if doc is None or want != key:
         return {"rid": rid, "error": "not the current document"}
+    if kind == "job":
+        from . import export
+        try:
+            return {"rid": rid, "key": key, "result": export.run(doc, n, zoom)}
+        except Exception as exc:
+            return {"rid": rid, "error": f"{type(exc).__name__}: {exc}"}
     try:
         page = doc[n]
         out = {"rid": rid, "key": key, "n": n, "zoom": zoom, "picture": picture(page, zoom)}

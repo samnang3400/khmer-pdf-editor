@@ -64,8 +64,11 @@ def _collect(first, sends, name, quiet_ms=3000):
     c.done.connect(lambda files: (got.extend(files), loop.quit()))
     env = dict(os.environ, PYTHONPATH=ROOT)
     procs = [subprocess.Popen([sys.executable, "-c", SEND, name, *s], env=env) for s in sends]
-    QTimer.singleShot(20000, loop.quit)
+    guard = QTimer(singleShot=True)                               # (stopped below: it mustn't outlive the loop)
+    guard.timeout.connect(loop.quit)
+    guard.start(20000)
     loop.exec()
+    guard.stop()
     return got, [p.wait(20) == 0 for p in procs]
 
 
