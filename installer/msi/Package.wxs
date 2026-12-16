@@ -68,7 +68,7 @@
                      Type="string" Value="" />
     </Component>
 
-    <!-- Right-click PDF files and pictures → Combine into PDF. Explorer starts one copy per selected
+    <!-- Right-click PDF files and pictures → Combine into PDF (and PDFs → Reduce file size). Explorer starts one copy per selected
          file; the app gathers them into one Combine window. -->
     <Component Id="CombineMenu" Directory="INSTALLFOLDER" Guid="5f2c8a71-3d9e-4b06-a1c4-7e8d2b9f0a35"
                Condition="COMBINEMENU = 1">
@@ -84,6 +84,15 @@
       <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\$(EXT)\shell\KhmerPDF.Combine\command"
                      Type="string" Value="&quot;[INSTALLFOLDER]KhmerPDF.exe&quot; --combine &quot;%1&quot;" />
 <?endforeach?>
+      <!-- Right-click PDF files → Reduce file size: a small window saves a smaller copy next to each. -->
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"
+                     Name="MUIVerb" Type="string" Value="Reduce file size" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"
+                     Name="Icon" Type="string" Value="[INSTALLFOLDER]KhmerPDF.exe,0" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce"
+                     Name="MultiSelectModel" Type="string" Value="Player" />
+      <RegistryValue Root="HKLM" Key="Software\Classes\SystemFileAssociations\.pdf\shell\KhmerPDF.Reduce\command"
+                     Type="string" Value="&quot;[INSTALLFOLDER]KhmerPDF.exe&quot; --reduce &quot;%1&quot;" />
     </Component>
   </Fragment>
 </Wix>

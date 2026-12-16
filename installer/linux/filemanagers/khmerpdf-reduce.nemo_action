@@ -1,0 +1,10 @@
+# Nemo (Linux Mint): right-click PDF files → Reduce file size.
+# Installed by the .deb into /usr/share/nemo/actions/.
+[Nemo Action]
+Name=Reduce file size
+Comment=Save smaller copies of these PDFs with KhmerPDF Editor
+Exec=/usr/bin/khmerpdf --reduce %F
+Icon-Name=khmerpdf
+Selection=notnone
+Mimetypes=application/pdf;
+Quote=double
