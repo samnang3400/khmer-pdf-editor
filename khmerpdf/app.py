@@ -46,7 +46,7 @@ from . import theme as T
 from .engine import (Paragraph, Picture, TextLine, add_ocr_layer, bundled_fonts, convert_legacy,
                      delete_paragraph, delete_picture, edit_text, insert_khmer_text, load_font, match_font, norm_font_name,
                      move_picture, paragraphs, pictures, replace_picture, search, system_khmer_fonts,
-                     text_lines, write_paragraph, system_latin_fonts, latin_key, LATIN_EQUIVALENTS)
+                     text_lines, write_paragraph, ocr_area, system_latin_fonts, latin_key, LATIN_EQUIVALENTS)
 
 APP_NAME = "KhmerPDF Editor"
 
@@ -398,6 +398,7 @@ class PageCanvas(QWidget):
     edit_requested = Signal(object)      # double click on a paragraph
     field_clicked = Signal(object)       # a form field (View and Edit tools)
     highlight_drawn = Signal(object)     # pymupdf.Rect (Highlight tool)
+    area_drawn = Signal(object)          # pymupdf.Rect (Recognize Area tool)
     point_clicked = Signal(object)       # pymupdf.Point (Note tool, placing a signature)
     context_requested = Signal(object, object)  # global QPoint, pymupdf.Point (right click)
 
@@ -542,7 +543,7 @@ class PageCanvas(QWidget):
                 for h in self._handles(box).values():
                     p.drawRoundedRect(h, 2, 2)
                 p.setBrush(Qt.NoBrush)
-        if self.mode in ("add", "highlight") and self._drag:
+        if self.mode in ("add", "highlight", "ocr") and self._drag:
             r = self._drag["rect"]
             p.setPen(QPen(accent, 1.5, Qt.DashLine))
             p.fillRect(r, tint(accent, 30))
@@ -560,7 +561,7 @@ class PageCanvas(QWidget):
         pos = e.position()
         if self.mode in ("view", "edit") and self.field_at(pos):
             self.field_clicked.emit(self.field_at(pos))
-        elif self.mode in ("add", "highlight"):
+        elif self.mode in ("add", "highlight", "ocr"):
             self._drag = dict(kind=self.mode, start=pos, rect=QRectF(pos, QSize(0, 0)))
         elif self.mode in ("note", "place", "tick"):
             self.point_clicked.emit(self._to_page(pos))
@@ -609,7 +610,7 @@ class PageCanvas(QWidget):
     def mouseMoveEvent(self, e):
         pos = e.position()
         d = self._drag
-        if d and self.mode in ("add", "highlight"):
+        if d and self.mode in ("add", "highlight", "ocr"):
             d["rect"] = QRectF(d["start"], pos).normalized()
             self.update()
             return
@@ -658,6 +659,16 @@ class PageCanvas(QWidget):
                 self.highlight_drawn.emit(pymupdf.Rect(line.rect))
             else:
                 self.highlight_drawn.emit(pymupdf.Rect(r.left() / s, r.top() / s, r.right() / s, r.bottom() / s))
+            return
+        if self.mode == "ocr":
+            r, s = d["rect"], self.scale
+            if r.width() < 6 and r.height() < 6:  # a click: the line under it
+                pt = self._to_page(r.center())
+                line = next((ln for ln in self.lines if pt in ln.rect), None)
+                if line is not None:
+                    self.area_drawn.emit(pymupdf.Rect(line.rect))
+                return
+            self.area_drawn.emit(pymupdf.Rect(r.left() / s, r.top() / s, r.right() / s, r.bottom() / s))
             return
         if self.mode == "add":
             r = d["rect"]
@@ -1294,6 +1305,7 @@ class MainWindow(QMainWindow):
         self.canvas.edit_requested.connect(self._edit_from_select)
         self.canvas.field_clicked.connect(self.fill_field)
         self.canvas.highlight_drawn.connect(self.add_highlight)
+        self.canvas.area_drawn.connect(self.ocr_area)
         self.canvas.point_clicked.connect(self._point_clicked)
         self.canvas.context_requested.connect(self._context_menu)
         self._signature: bytes | None = None  # waiting to be placed (a signature or a picture)
@@ -1476,13 +1488,18 @@ class MainWindow(QMainWindow):
         self.replace_img_act.setEnabled(False)
         tb.addSeparator()
 
-        self.ocr_act = self._act("Recognize Text", self.ocr_page, "ocr", "Ctrl+Shift+R",
-                                 "Read scanned text with OCR so it can be searched and edited", None)
+        area = self._act("Recognize Area", lambda _=False: self.set_mode("ocr"), "ocr", "R",
+                         "Drag a box over the words to read with OCR: only that part is read", None, checkable=True)
+        group.addAction(area)
+        self.mode_actions["ocr"] = area
+        self.ocr_act = self._act("Recognize This Page", self.ocr_page, None, "Ctrl+Shift+R",
+                                 "Read the whole page with OCR so it can be searched and edited", None)
         self.ocr_all_act = self._act("Recognize All Pages", self.ocr_all, None, None,
                                      "Run OCR on every page of the document")
         ocr_btn = QToolButton()
-        ocr_btn.setDefaultAction(self.ocr_act)
+        ocr_btn.setDefaultAction(area)
         m = QMenu(ocr_btn)
+        m.addAction(area)
         m.addAction(self.ocr_act)
         m.addAction(self.ocr_all_act)
         ocr_btn.setMenu(m)
@@ -2208,7 +2225,8 @@ class MainWindow(QMainWindow):
              "edit": "Click text to edit it in place", "add": "Drag a box (or click) and type",
              "highlight": "Drag over text (or click a line) to highlight it", "note": "Click where the note goes",
              "place": "Click where your signature goes · Esc cancels",
-             "tick": "Click a checkbox to tick it · click again to clear it"}
+             "tick": "Click a checkbox to tick it · click again to clear it",
+             "ocr": "Drag a box over the words to read · Esc stops"}
 
     def set_mode(self, mode: str):
         self._close_inline(save=True)
@@ -2220,7 +2238,7 @@ class MainWindow(QMainWindow):
         if mode != "select" and self.canvas.selected:
             self.canvas.selected = None
             self._selection_changed(None)
-        self.canvas.setCursor(Qt.CrossCursor if mode in ("add", "highlight", "note", "place", "tick")
+        self.canvas.setCursor(Qt.CrossCursor if mode in ("add", "highlight", "note", "place", "tick", "ocr")
                               else Qt.ArrowCursor)
         self.tool_hint.setText(self.HINTS[mode])
         hints = {"view": "", "select": "Click text to select it. Drag it to move it; drag a side handle to change "
@@ -2232,7 +2250,9 @@ class MainWindow(QMainWindow):
                  "note": "Click where the note should go, then type your comment.",
                  "place": "Click on the page where your signature should go (Esc cancels).",
                  "tick": "Click a checkbox to tick it, and again to clear it. Clicking where there is no box "
-                         "puts a tick there."}
+                         "puts a tick there.",
+                 "ocr": "Drag a box over the words to read with OCR (or click a line). Only that part is read; "
+                        "then click the text to edit it."}
         if mode == "place" and self._place_kind == "picture":
             self.tool_hint.setText("Click where the picture goes · Esc cancels")
             hints["place"] = "Click on the page where the picture should go (Esc cancels)."
@@ -3096,6 +3116,7 @@ class MainWindow(QMainWindow):
         menu.addAction("Add Note Here…", lambda: (self.set_mode("note"), self._point_clicked(pt)))
         menu.addAction("Add Text Here", lambda: (self.set_mode("add"), self.add_text_at(
             pymupdf.Rect(pt.x, pt.y, pt.x + 300, pt.y + 60))))
+        menu.addAction("Recognize Area…", lambda: self.set_mode("ocr"))
         menu.addSeparator()
         for a in self.page_acts:
             if a is None:
@@ -3416,7 +3437,12 @@ class MainWindow(QMainWindow):
     def ocr_all(self):
         self.run_ocr(list(range(self.doc.page_count)))
 
-    def run_ocr(self, pages: list[int]):
+    def ocr_area(self, rect: pymupdf.Rect):
+        """Recognize Area tool: OCR just the box drawn on the current page."""
+        if self.doc and rect.width >= 3 and rect.height >= 3:
+            self.run_ocr([self.page_no], rect)
+
+    def run_ocr(self, pages: list[int], area: pymupdf.Rect | None = None):
         if not self.doc:
             return
         if not ocr.available():
@@ -3441,10 +3467,15 @@ class MainWindow(QMainWindow):
                 if progress.wasCanceled():
                     break
                 page = self.doc[n]
-                fut = pool.submit(ocr.run, ocr.render(page))  # Tesseract runs while the window stays alive
+                if area is not None:
+                    area = ocr_area(page, area)  # (whole lines of earlier OCR it touches)
+                    png, origin = ocr.area_image(page, area)
+                    fut = pool.submit(ocr.run, png, ocr.OCR_DPI, origin, ocr.AREA_PSM)
+                else:
+                    fut = pool.submit(ocr.run, ocr.render(page))  # Tesseract runs while the window stays alive
                 while not fut.done():
                     QApplication.processEvents(QEventLoop.AllEvents, 50)
-                total += add_ocr_layer(page, fut.result())
+                total += add_ocr_layer(page, fut.result(), area)
                 done.append(n)
         except Exception as exc:
             self._restore(self.undo_stack.pop())
@@ -3458,6 +3489,15 @@ class MainWindow(QMainWindow):
             self.undo_stack.pop()
             return
         self._changed(done)
+        if area is not None:
+            if total:
+                self.statusBar().showMessage(f"Recognized {total} line{'s' if total != 1 else ''} in the box. "
+                                             "Click the text to edit it (Recognize Area: R).", 8000)
+                self.set_mode("edit")
+            else:
+                self.statusBar().showMessage("No text found to add in that box. (Text the page already has "
+                                             "needs no OCR: click it with Edit Text.)", 8000)
+            return
         self.statusBar().showMessage(f"Recognized {total} line{'s' if total != 1 else ''} on {len(done)} "
                                      f"page{'s' if len(done) != 1 else ''}. OCR text has an orange outline in the "
                                      "Edit and Select tools: please check it.", 8000)

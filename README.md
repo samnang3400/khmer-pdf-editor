@@ -137,7 +137,10 @@ Lines written by the app also store their own text, font, size and colour, so ed
 - **Legacy fonts → Unicode**: text in Limon (S1, R1, F1…), ABC-TEXT, Truth, Baidok, Khek and FK fonts is
   converted to Unicode Khmer when you edit it; **Convert to Unicode** rewrites all of it in a Unicode
   font, in place, so it can be searched and copied
-- **Recognize Text (OCR)** for scanned pages (this page or all pages): the recognised text becomes an
+- **Recognize Area (R)**: drag a box over just the words you need and only that part is read with OCR,
+  then click the text to edit it (re-reading part of an OCR line reads the whole line again)
+- **Recognize Text (OCR)** for scanned pages and pages whose letters are drawn as shapes (this page or
+  all pages): the recognised text becomes an
   invisible, searchable layer, and each line can be edited (the scanned text is painted out with the
   paper colour). Tesseract's usual Khmer mistakes are put right against the Khmer word list
   (ះ read as ៖, ៗ as ១, ត for គ, a dropped ុ/ួ...), and ornaments and specks read as letters are

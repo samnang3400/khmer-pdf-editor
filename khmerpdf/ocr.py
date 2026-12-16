@@ -134,8 +134,10 @@ def parse_hocr(hocr: str, scale: float, origin: tuple[float, float] = (0, 0)) ->
 
 def recognize(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_DPI) -> list[OcrLine]:
     """OCR a page (or part of it). Raises RuntimeError if Tesseract is missing."""
-    png = render(page, clip, dpi)
-    return run(png, dpi, clip.tl if clip else (0, 0))
+    if clip is not None:
+        png, origin = area_image(page, clip, dpi)
+        return run(png, dpi, origin, AREA_PSM)
+    return run(render(page, None, dpi), dpi)
 
 
 def render(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_DPI) -> bytes:
@@ -143,13 +145,31 @@ def render(page: pymupdf.Page, clip: pymupdf.Rect | None = None, dpi: int = OCR_
     return page.get_pixmap(dpi=dpi, clip=clip, alpha=False, colorspace=pymupdf.csGRAY).tobytes("png")
 
 
-def run(png: bytes, dpi: int = OCR_DPI, origin=(0, 0)) -> list[OcrLine]:
+AREA_PAD = 24   # white pixels around a box's picture: Tesseract misses text touching the edge
+AREA_PSM = 6    # a box is read as one block of text (whole pages: automatic layout)
+
+
+def area_image(page: pymupdf.Page, clip: pymupdf.Rect, dpi: int = OCR_DPI) -> tuple[bytes, tuple[float, float]]:
+    """(png, origin) for OCR of a box drawn on the page (as displayed), with
+    a white margin; `origin` is where the picture's corner is on the page."""
+    clip = pymupdf.Rect(clip) & page.rect
+    src = page.get_pixmap(dpi=dpi, clip=clip, alpha=False, colorspace=pymupdf.csGRAY)  # (clip: as displayed)
+    pad = AREA_PAD
+    out = pymupdf.Pixmap(pymupdf.csGRAY, pymupdf.IRect(0, 0, src.width + 2 * pad, src.height + 2 * pad), False)
+    out.clear_with(255)
+    src.set_origin(pad, pad)
+    out.copy(src, pymupdf.IRect(pad, pad, pad + src.width, pad + src.height))
+    k = 72 / dpi
+    return out.tobytes("png"), (clip.x0 - pad * k, clip.y0 - pad * k)
+
+
+def run(png: bytes, dpi: int = OCR_DPI, origin=(0, 0), psm: int = 3) -> list[OcrLine]:
     exe = find_tesseract()
     if not exe:
         raise RuntimeError("Tesseract OCR was not found.")
     langs = LANGS if (tessdata_dir() / "eng.traineddata").is_file() else "khm"
     cmd = [exe, "stdin", "stdout", "-l", langs, "--tessdata-dir", str(tessdata_dir()), "--dpi", str(dpi),
-           "--psm", "3", "-c", "tessedit_create_hocr=1", "-c", "tessedit_create_txt=0"]
+           "--psm", str(psm), "-c", "tessedit_create_hocr=1", "-c", "tessedit_create_txt=0"]
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # no console flashing up on Windows
     res = subprocess.run(cmd, input=png, capture_output=True, timeout=300, creationflags=flags)
     if res.returncode != 0:

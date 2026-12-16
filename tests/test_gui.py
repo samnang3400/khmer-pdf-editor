@@ -848,3 +848,30 @@ def test_pdf_base_fonts_find_the_windows_font_before_the_linux_look_alike(qapp):
     f.latin = ["Liberation Sans", "Liberation Serif", "Liberation Mono"]    # Linux
     assert (f.find("Courier"), f.find("Helvetica-Bold"), f.find("Times-Roman")) == \
         ("Liberation Mono", "Liberation Sans", "Liberation Serif")
+
+
+def test_recognize_area_tool(qapp, tmp_path):
+    """Drag a box with Recognize Area: only the line in it is read, then Edit Text is on."""
+    from khmerpdf import ocr
+    if not ocr.available():
+        pytest.skip("Tesseract not installed")
+    from tests.test_ocr import _scan
+    fn = tmp_path / "scan.pdf"
+    _scan().save(fn)
+    second = ocr.recognize(_scan()[0])[1].rect
+    w = A.MainWindow()
+    w.show()
+    w.open_file(str(fn))
+    w.mode_actions["ocr"].trigger()
+    assert w.canvas.mode == "ocr"
+    s = w.canvas.scale
+    a, b = QPoint(int((second.x0 - 4) * s), int((second.y0 - 2) * s)), QPoint(int((second.x1 + 4) * s),
+                                                                         int((second.y1 + 2) * s))
+    QTest.mousePress(w.canvas, Qt.LeftButton, pos=a)
+    QTest.mouseMove(w.canvas, b)
+    QTest.mouseRelease(w.canvas, Qt.LeftButton, pos=b)
+    assert len([ln for ln in w.canvas.lines if ln.ocr]) == 1 and w.canvas.mode == "edit"
+    w.undo()
+    assert not [ln for ln in w.canvas.lines if ln.ocr]
+    w.dirty = False
+    w.close()

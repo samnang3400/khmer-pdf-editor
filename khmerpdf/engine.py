@@ -1194,21 +1194,33 @@ def _overlap(a: pymupdf.Rect, b: pymupdf.Rect) -> float:
     return abs(inter) / small if small > 0 and not inter.is_empty else 0.0
 
 
-def add_ocr_layer(page: pymupdf.Page, ocr_lines: list) -> int:
+def ocr_area(page: pymupdf.Page, rect: pymupdf.Rect) -> pymupdf.Rect:
+    """The part of the page to read for a box the user drew: the box, grown
+    to take in whole lines of earlier OCR it touches (so re-reading a few
+    words of a line doesn't cut the rest of the line off)."""
+    area = pymupdf.Rect(rect) & page.rect
+    for ln in _own_lines(page):
+        if ln.ocr and ln.rect.intersects(area):
+            area |= ln.rect
+    return area & page.rect
+
+
+def add_ocr_layer(page: pymupdf.Page, ocr_lines: list, area: pymupdf.Rect | None = None) -> int:
     """Add recognised lines (ocr.OcrLine) as invisible text, so a scan becomes
-    searchable and its lines editable. Earlier OCR of this page is replaced.
+    searchable and its lines editable. Earlier OCR of this page is replaced
+    (with `area`, a box the user drew: just the earlier OCR in it).
     Only text that needs it is added: on a scan, over text the PDF has broken,
     and where text is drawn as shapes (a PDF printed with its letters as
     outlines) - never over text it already has right, and never over pictures
-    (photos, logos), which stay pictures. Returns the number of lines added."""
+    (photos, logos), which stay pictures - unless the user drew the box there.
+    Returns the number of lines added."""
     from .ocr import looks_like_text, page_images
     for ln in _own_lines(page):
-        if ln.ocr:
+        if ln.ocr and (area is None or _overlap(ln.rect, area) > 0.5):
             delete_line(page, dataclass_replace(ln, ocr=False))  # just the invisible layer
     lines = text_lines(page)
-    broken = [ln for ln in lines if ln.garbled or ln.approx]
     kept = [ln.rect for ln in lines if not (ln.garbled or ln.approx)]  # text the page has (right)
-    pictures = page_images(page)[1]
+    pictures = page_images(page)[1] if area is None else []
     font = default_font()
     n = 0
     heights = sorted(o.rect.height for o in ocr_lines) or [0]

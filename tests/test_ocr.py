@@ -104,3 +104,23 @@ def test_bullets_read_as_letters_become_bullets():
     lines = sorted(text_lines(page), key=lambda ln: ln.rect.y0)
     assert [ln.text.split("\t")[0] for ln in lines] == ["•", "•"]
     assert lines[0].text.startswith("•\tProvision") and 12 < lines[0].tab < 24
+
+
+def test_ocr_of_a_box_reads_only_the_box():
+    from khmerpdf.engine import ocr_area
+    page = _scan()[0]
+    first, second, third = ocr.recognize(page)
+    box = second.rect + (-4, -2, 4, 2)
+    lines = ocr.recognize(page, box)
+    assert len(lines) == 1 and _similar(lines[0].text, LINES[1]) > 0.9
+    assert abs(lines[0].baseline - second.baseline) < 1.5           # in page coordinates
+    assert add_ocr_layer(page, lines, box) == 1
+    assert [ln.text for ln in text_lines(page)] == [lines[0].text]
+    # a box over a few words of the line: the whole line is read again, the others stay as they were
+    add_ocr_layer(page, ocr.recognize(page, first.rect + (-4, -2, 4, 2)), first.rect + (-4, -2, 4, 2))
+    part = pymupdf.Rect(second.rect.x0, second.rect.y0, second.rect.x0 + 40, second.rect.y1)
+    area = ocr_area(page, part)
+    assert area.contains(second.rect)
+    assert add_ocr_layer(page, ocr.recognize(page, area), area) == 1
+    got = sorted(text_lines(page), key=lambda ln: ln.rect.y0)
+    assert len(got) == 2 and _similar(got[1].text, LINES[1]) > 0.9 and _similar(got[0].text, LINES[0]) > 0.9
