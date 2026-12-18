@@ -21,6 +21,7 @@ Why other editors break Khmer, and what we do instead:
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -223,6 +224,7 @@ def bundled_fonts() -> dict[str, str]:
     return out
 
 
+@lru_cache(maxsize=4096)
 def norm_font_name(name: str) -> str:
     """'LDIPBJ+KhmerOSbattambang', 'Khmer OS Battambang', 'KhmerOSbattambang.ttf'
     -> 'khmerosbattambang' (for matching PDF font names to font files)."""
@@ -235,7 +237,7 @@ def match_font(fonts: dict[str, str], pdf_font: str) -> str | None:
     """Name of the available font that is the same as a PDF's font, if any."""
     key = norm_font_name(pdf_font)
     for name, path in fonts.items():
-        if key in (norm_font_name(name), norm_font_name(Path(path).name)):
+        if key == norm_font_name(name) or key == norm_font_name(os.path.basename(path)):
             return name
     return None
 

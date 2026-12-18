@@ -1029,7 +1029,54 @@ def page_rules(page: pymupdf.Page) -> Rules:
     return rules
 
 
+HEAVY_PAGE = 400_000  # bytes of drawing (compressed, as stored; ~10x that unpacked): a CAD plan or map
+
+
+def _drawing_size(page: pymupdf.Page) -> int:
+    """How much drawing the page has: its content streams and forms, as stored."""
+    doc = page.parent
+    xrefs = list(page.get_contents()) + [x[0] for x in page.get_xobjects()]
+    total = 0
+    for x in xrefs:
+        try:
+            total += len(doc.xref_stream_raw(x) or b"")
+        except Exception:
+            pass
+    return total
+
+
+def _rules_from_outlines(page: pymupdf.Page) -> Rules:
+    """Rules of a very heavy page (a CAD plan: hundreds of thousands of lines)
+    from the outlines MuPDF reports while reading the text - several times
+    faster than going through every path. A shape counts by its box: a thin
+    one is a rule, a stroked rectangle gives its four sides. (A polyline drawn
+    as one shape is missed, which only matters for tables drawn that way.)"""
+    h: list = []
+    v: list = []
+    tp = page.get_textpage(flags=pymupdf.TEXT_COLLECT_VECTORS)
+    for b in tp.extractDICT()["blocks"]:
+        if b.get("type") != 3:
+            continue
+        x0, y0, x1, y1 = b["bbox"]
+        w, ht = x1 - x0, y1 - y0
+        stroked = b.get("stroked")
+        thin = RULE_MAX + (3.0 if stroked else 0.0)  # (a stroked shape's box includes the line's width)
+        if ht <= thin and w > 2 and ht < w:
+            h.append((x0, x1, (y0 + y1) / 2))
+        elif w <= thin and ht > 2 and w < ht:
+            v.append((y0, y1, (x0 + x1) / 2))
+        elif stroked and b.get("isrect"):
+            h += [(x0, x1, y0), (x0, x1, y1)]
+            v += [(y0, y1, x0), (y0, y1, x1)]
+    return Rules(h, v)
+
+
 def _find_rules(page: pymupdf.Page) -> Rules:
+    if _drawing_size(page) > HEAVY_PAGE:
+        try:
+            return _rules_from_outlines(page)
+        except Exception:
+            pass
     h: list = []
     v: list = []
 
@@ -1039,26 +1086,47 @@ def _find_rules(page: pymupdf.Page) -> Rules:
         elif abs(x1 - x0) < 0.5 and abs(y1 - y0) > 2:
             v.append((min(y0, y1), max(y0, y1), (x0 + x1) / 2))
 
+    def box(it, stroked):
+        r = pymupdf.Rect(it[1]) if it[0] == "re" else pymupdf.Quad(it[1]).rect
+        if r.height <= RULE_MAX < r.width:
+            edge(r.x0, (r.y0 + r.y1) / 2, r.x1, (r.y0 + r.y1) / 2)
+        elif r.width <= RULE_MAX < r.height:
+            edge((r.x0 + r.x1) / 2, r.y0, (r.x0 + r.x1) / 2, r.y1)
+        elif stroked:
+            edge(r.x0, r.y0, r.x1, r.y0)
+            edge(r.x0, r.y1, r.x1, r.y1)
+            edge(r.x0, r.y0, r.x0, r.y1)
+            edge(r.x1, r.y0, r.x1, r.y1)
+
     try:
         paths = page.get_cdrawings()  # the fast variant: plain tuples
     except Exception:
         return Rules(h, v)
+    happend, vappend = h.append, v.append
     for path in paths:
-        stroked = "s" in (path.get("type") or "")
-        for it in path["items"]:
-            if it[0] == "l" and stroked:
-                edge(it[1][0], it[1][1], it[2][0], it[2][1])
-            elif it[0] in ("re", "qu"):
-                r = pymupdf.Rect(it[1]) if it[0] == "re" else pymupdf.Quad(it[1]).rect
-                if r.height <= RULE_MAX < r.width:
-                    edge(r.x0, (r.y0 + r.y1) / 2, r.x1, (r.y0 + r.y1) / 2)
-                elif r.width <= RULE_MAX < r.height:
-                    edge((r.x0 + r.x1) / 2, r.y0, (r.x0 + r.x1) / 2, r.y1)
-                elif stroked:
-                    edge(r.x0, r.y0, r.x1, r.y0)
-                    edge(r.x0, r.y1, r.x1, r.y1)
-                    edge(r.x0, r.y0, r.x0, r.y1)
-                    edge(r.x1, r.y0, r.x1, r.y1)
+        if "s" in (path.get("type") or ""):
+            # (inlined: a CAD drawing has hundreds of thousands of these segments)
+            for it in path["items"]:
+                kind = it[0]
+                if kind == "l":
+                    (x0, y0), (x1, y1) = it[1], it[2]
+                    dx, dy = x1 - x0, y1 - y0
+                    if -0.5 < dy < 0.5:
+                        if dx > 2:
+                            happend((x0, x1, (y0 + y1) / 2))
+                        elif dx < -2:
+                            happend((x1, x0, (y0 + y1) / 2))
+                    elif -0.5 < dx < 0.5:
+                        if dy > 2:
+                            vappend((y0, y1, (x0 + x1) / 2))
+                        elif dy < -2:
+                            vappend((y1, y0, (x0 + x1) / 2))
+                elif kind == "re" or kind == "qu":
+                    box(it, True)
+        else:  # filled only: thin rectangles are rules, nothing else is
+            for it in path["items"]:
+                if it[0] == "re" or it[0] == "qu":
+                    box(it, False)
     return Rules(h, v)
 
 
