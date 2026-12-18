@@ -69,6 +69,7 @@ def stylesheet(t: Theme) -> str:
                padding: 4px 8px; spacing: 2px; }}
     QToolBar#formatBar {{ padding: 3px 8px; }}
     QToolBar::separator {{ background: {t.border}; width: 1px; margin: 6px 6px; }}
+    QToolButton#qt_toolbar_ext_button {{ min-width: 22px; }}
     QToolButton {{ color: {t.text}; background: transparent; border: 1px solid transparent;
                   border-radius: 6px; padding: 5px 7px; }}
     QToolButton:hover {{ background: {t.hover}; }}
@@ -118,6 +119,8 @@ def stylesheet(t: Theme) -> str:
     QToolButton#tabClose {{ padding: 2px; border-radius: 4px; margin-left: 4px; }}
     QFrame#banner {{ background: {t.info_soft}; border: none; border-bottom: 1px solid {t.border}; }}
     QFrame#banner[kind="warning"] {{ background: {t.warning_soft}; }}
+    QFrame#findBar {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 8px; }}
+    QLabel#findCount {{ color: {t.muted}; padding: 0 4px; }}
     QFrame#card {{ background: {t.surface}; border: 1px solid {t.border}; border-radius: 12px; }}
     QMenuBar {{ background: {t.surface}; color: {t.text}; border-bottom: 1px solid {t.border}; padding: 2px 4px; }}
     QMenuBar::item {{ padding: 4px 10px; border-radius: 4px; background: transparent; }}

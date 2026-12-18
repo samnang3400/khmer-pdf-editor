@@ -53,9 +53,34 @@ def is_newer(latest: str, current: str = __version__) -> bool:
     return version_key(latest) > version_key(current)
 
 
+def _tls_context():
+    """Check HTTPS certificates the way the browsers on this PC do: with the
+    system's own verifier (Windows' certificate store). Python's built-in check
+    only sees the root certificates Windows has already downloaded, and not
+    a school or company network's own certificate that its firewall puts on
+    every HTTPS site (pushed to domain PCs by Group Policy), so it fails there
+    with CERTIFICATE_VERIFY_FAILED while the browser works."""
+    try:
+        import ssl
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:  # (no truststore, or an old system): Python's own check
+        return None
+
+
 def _get(url: str, accept: str = "application/vnd.github+json"):
     request = urllib.request.Request(url, headers={"Accept": accept, "User-Agent": f"KhmerPDF/{__version__}"})
-    return urllib.request.urlopen(request, timeout=TIMEOUT)
+    return urllib.request.urlopen(request, timeout=TIMEOUT, context=_tls_context())
+
+
+def _explain(ex: Exception) -> str:
+    """The error, with what to do about it where we know."""
+    text = str(ex)
+    if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text:
+        return (f"{text}\n\nThis network checks secure connections with its own certificate, and this PC "
+                "doesn't trust it. Ask IT to install the network's root certificate on this PC "
+                "(the browser may already have it).")
+    return text
 
 
 def fetch_latest() -> Release:
@@ -63,7 +88,7 @@ def fetch_latest() -> Release:
         with _get(LATEST_API) as response:
             data = json.load(response)
     except Exception as ex:
-        raise UpdateError(f"Could not check for updates: {ex}") from ex
+        raise UpdateError(f"Could not check for updates: {_explain(ex)}") from ex
     assets = {a["name"]: {"url": a["browser_download_url"], "size": a.get("size") or 0, "digest": a.get("digest")}
               for a in data.get("assets") or [] if a.get("name") and a.get("browser_download_url")}
     return Release(version=str(data.get("tag_name") or "").lstrip("v"), notes=str(data.get("body") or "").strip(),
@@ -150,7 +175,7 @@ def download(url: str, dest: Path, progress: Callable[[int, int], bool] | None =
         raise
     except Exception as ex:
         dest.unlink(missing_ok=True)
-        raise UpdateError(f"The download failed: {ex}") from ex
+        raise UpdateError(f"The download failed: {_explain(ex)}") from ex
     return digest.hexdigest()
 
 

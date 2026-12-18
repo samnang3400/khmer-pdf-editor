@@ -875,3 +875,47 @@ def test_recognize_area_tool(qapp, tmp_path):
     assert not [ln for ln in w.canvas.lines if ln.ocr]
     w.dirty = False
     w.close()
+
+
+def test_find_box_pops_up_over_the_page(qapp, tmp_path):
+    """Ctrl+F opens Find over the page (not in the toolbar, where a narrow or
+    scaled window hid it); Enter steps through the matches, Esc closes it."""
+    doc = pymupdf.open()
+    for n in range(3):
+        doc.new_page().insert_text((72, 100 + 40 * n), f"school report page {n + 1}")
+    fn = tmp_path / "find.pdf"
+    doc.save(fn)
+    w = A.MainWindow()
+    w.resize(700, 600)  # narrow: the toolbar can't show everything
+    w.show()
+    w.open_file(str(fn))
+    assert w.find_act.shortcut() == QKeySequence(QKeySequence.Find) and w.find_act.isEnabled()
+    w.find_act.trigger()  # (Ctrl+F)
+    bar = w.find_bar
+    assert bar.isVisible() and w.focusWidget() is bar.edit     # (the window's focus: offscreen it is never active)
+    area = bar.parentWidget().rect()
+    assert area.contains(bar.geometry())                       # all of it on screen
+    QTest.keyClicks(bar.edit, "report")
+    QTest.keyClick(bar.edit, Qt.Key_Return)                     # (searches at once)
+    assert len(w.search_hits) == 3 and bar.count.text() == "1 of 3" and w.page_no == 0
+    QTest.keyClick(bar.edit, Qt.Key_Return)
+    assert bar.count.text() == "2 of 3" and w.page_no == 1
+    QTest.keyClick(bar.edit, Qt.Key_Return, Qt.ShiftModifier)
+    assert bar.count.text() == "1 of 3" and w.page_no == 0
+    QTest.keyClick(bar.edit, Qt.Key_Escape)
+    assert not bar.isVisible() and not w.search_hits and w.canvas.mode == "view"
+    bar.open()
+    bar.edit.setText("nothing like this")
+    QTest.keyClick(bar.edit, Qt.Key_Return)
+    QTest.keyClick(bar.edit, Qt.Key_Return)
+    assert bar.count.text() == "No results"
+    w.dirty = False
+    w.close()
+
+
+def test_updates_use_the_systems_certificate_check():
+    from khmerpdf import updater
+    pytest.importorskip("truststore")
+    assert type(updater._tls_context()).__module__.startswith("truststore")
+    msg = updater._explain(OSError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"))
+    assert "root certificate" in msg

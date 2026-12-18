@@ -399,3 +399,43 @@ def test_ruling_line_questions_give_the_same_answers_when_sorted():
             x0 - 0.5 <= x <= x1 + 0.5 and a - 1 <= y <= b + 1 for a, b, x in v)
         assert rules.horizontal_between(y0, y1, x0, x1) == any(
             y0 < yy < y1 and a < x1 and b > x0 for a, b, yy in h)
+
+
+def _table_page():
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=300)
+    shape = page.new_shape()
+    for y in (50, 100, 150):
+        shape.draw_line((50, y), (350, y))
+    for x in (50, 200, 350):
+        shape.draw_line((x, 50), (x, 150))
+    shape.finish(color=(0, 0, 0), width=0.5)
+    shape.draw_rect(pymupdf.Rect(60, 200, 160, 260))
+    shape.finish(color=(0, 0, 0), width=0.5)
+    shape.draw_rect(pymupdf.Rect(200, 200, 340, 201))  # a thin filled bar
+    shape.finish(color=None, fill=(0, 0, 0))
+    shape.commit()
+    page.insert_text((70, 80), "Cell", fontsize=11)
+    return doc, page
+
+
+def test_heavy_pages_find_the_same_table_borders_from_outlines(monkeypatch):
+    """A CAD plan (hundreds of thousands of lines) takes its rules from the
+    outlines MuPDF collects while reading text: much faster, same borders."""
+    from khmerpdf import recover
+    doc, page = _table_page()
+    exact = recover._find_rules(page)
+    monkeypatch.setattr(recover, "HEAVY_PAGE", 0)
+    fast = recover._find_rules(page)
+    for x0, x1, y in [(40, 60, 75), (190, 210, 125), (340, 360, 60), (55, 65, 230), (155, 165, 230),
+                      (100, 150, 75), (60, 70, 175)]:
+        assert fast.vertical_between(x0, x1, y) == exact.vertical_between(x0, x1, y), (x0, x1, y)
+    for y0, y1, x0, x1 in [(40, 60, 100, 120), (90, 110, 60, 70), (195, 205, 80, 90), (255, 265, 80, 90),
+                           (199, 202, 250, 260), (160, 190, 60, 300), (60, 90, 100, 120)]:
+        assert fast.horizontal_between(y0, y1, x0, x1) == exact.horizontal_between(y0, y1, x0, x1), (y0, y1)
+
+
+def test_only_very_heavy_pages_take_the_fast_route():
+    from khmerpdf import recover
+    doc, page = _table_page()
+    assert recover._drawing_size(page) < recover.HEAVY_PAGE
