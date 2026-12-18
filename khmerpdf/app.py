@@ -419,6 +419,7 @@ class PageCanvas(QWidget):
         self.hover = None      # paragraph, picture, annotation or form field under the mouse
         self.selected = None   # (Select tool)
         self.highlights: list[pymupdf.Rect] = []
+        self.current_hit: pymupdf.Rect | None = None  # the Find match being shown
         self._drag: dict | None = None
 
     def set_page(self, pixmap: QPixmap, scale: float, lines: list[TextLine], paras: list[Paragraph],
@@ -493,6 +494,11 @@ class PageCanvas(QWidget):
             return
         for r in self.highlights:
             p.fillRect(self._to_screen(r), QColor(t.highlight))
+        if self.current_hit is not None and any(r == self.current_hit for r in self.highlights):
+            p.setPen(QPen(QColor(t.accent), 2))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(self._to_screen(self.current_hit).adjusted(-2, -2, 2, 2))
+            p.setPen(Qt.NoPen)
 
         def tint(c: QColor, a: int) -> QColor:
             c = QColor(c)
@@ -1087,6 +1093,91 @@ class Welcome(QWidget):
         self.logo.setPixmap(T.icon_pixmap("document", t.accent, 56, self.devicePixelRatioF() or 2))
 
 
+class FindBar(QFrame):
+    """Find, floating over the top right of the page (Ctrl+F): it never ends up
+    hidden in a toolbar that is too narrow (big display scaling, small laptops).
+    Enter = next match, Shift+Enter = previous, Esc closes."""
+    search = Signal(str)      # the text changed (after a short pause)
+    step = Signal(int)        # +1 next match, -1 previous
+    closed = Signal()
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent, objectName="findBar")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 4, 4, 4)
+        lay.setSpacing(2)
+        self.edit = QLineEdit(placeholderText="Find Khmer or English…")
+        self.edit.setClearButtonEnabled(True)
+        self.edit.setMinimumWidth(200)
+        self.edit.installEventFilter(self)
+        self._icon = self.edit.addAction(QIcon(), QLineEdit.LeadingPosition)
+        self.count = QLabel(objectName="findCount")
+        self.count.setMinimumWidth(64)
+        self.count.setAlignment(Qt.AlignCenter)
+        self.prev_btn, self.next_btn, self.close_btn = (QToolButton(autoRaise=True) for _ in range(3))
+        self.prev_btn.setToolTip("Previous match (Shift+Enter)")
+        self.next_btn.setToolTip("Next match (Enter)")
+        self.close_btn.setToolTip("Close (Esc)")
+        for w in (self.edit, self.count, self.prev_btn, self.next_btn, self.close_btn):
+            lay.addWidget(w)
+        self.prev_btn.clicked.connect(lambda: self.step.emit(-1))
+        self.next_btn.clicked.connect(lambda: self.step.emit(1))
+        self.close_btn.clicked.connect(self.close_bar)
+        self._timer = QTimer(self, singleShot=True, interval=400,
+                             timeout=lambda: self.search.emit(self.edit.text().strip()))
+        self.edit.textEdited.connect(lambda _: self._timer.start())
+        self.hide()
+
+    def set_theme(self, t: T.Theme):
+        self._icon.setIcon(T.icon("search", t))
+        self.prev_btn.setIcon(T.icon("prev", t))
+        self.next_btn.setIcon(T.icon("next", t))
+        self.close_btn.setIcon(T.icon("close", t))
+
+    def open(self):
+        self.show()
+        self.raise_()
+        self.place()
+        self.edit.setFocus()
+        self.edit.selectAll()
+
+    def place(self):
+        """Top right of the page area, clear of the scroll bar."""
+        par = self.parentWidget()
+        self.adjustSize()
+        w = min(self.sizeHint().width(), par.width() - 16)
+        self.setGeometry(par.width() - w - 24, 8, w, self.sizeHint().height())
+
+    def close_bar(self):
+        self._timer.stop()
+        self.hide()
+        self.closed.emit()
+
+    def reset(self):
+        self._timer.stop()
+        self.edit.clear()
+        self.count.clear()
+        self.hide()
+
+    def eventFilter(self, obj, e):
+        if obj is self.edit and e.type() == QEvent.ShortcutOverride and \
+                e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape):
+            e.accept()  # these keys are the box's own here (Esc is also the View tool's shortcut)
+            return True
+        if obj is self.edit and e.type() == QEvent.KeyPress:
+            if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                if self._timer.isActive():  # typed and pressed Enter at once: search now
+                    self._timer.stop()
+                    self.search.emit(self.edit.text().strip())
+                else:
+                    self.step.emit(-1 if e.modifiers() & Qt.ShiftModifier else 1)
+                return True
+            if e.key() == Qt.Key_Escape:
+                self.close_bar()
+                return True
+        return super().eventFilter(obj, e)
+
+
 class Banner(QFrame):
     """A one-line message above the page, with an optional action."""
 
@@ -1342,6 +1433,15 @@ class MainWindow(QMainWindow):
         rl.setSpacing(0)
         rl.addWidget(self.banner)
         rl.addWidget(self.scroll)
+        self.find_bar = FindBar(right)  # floats over the page (not in the layout)
+        self.find_bar.search.connect(self._find_text)
+        self.find_bar.step.connect(self.find_step)
+        self.find_bar.closed.connect(self._find_closed)
+        self._find_area = right
+        right.installEventFilter(self)
+        self.find_pos = -1          # which of search_hits is the current one
+        self._find_query = ""
+        self._find_scroll = None    # (page, rect) to scroll into view once the page is shown
         body = QWidget()
         dl = QHBoxLayout(body)
         dl.setContentsMargins(0, 0, 0, 0)
@@ -1419,6 +1519,7 @@ class MainWindow(QMainWindow):
         tb.setIconSize(QSize(20, 20))
         tb.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.addToolBar(tb)
+        self.main_bar = tb
         self.sidebar_act = self._act("Pages", self._toggle_sidebar, "sidebar", "F4", "Show or hide the page list",
                                      tb, checkable=True)
         self.sidebar_act.setChecked(True)
@@ -1510,20 +1611,12 @@ class MainWindow(QMainWindow):
                                    "Rewrite text in legacy Khmer fonts (Limon, ABC, Khek...) as Unicode Khmer", tb)
         tb.widgetForAction(self.limon_act).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
 
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        tb.addWidget(spacer)
-        self.find_box = QLineEdit()
-        self.find_box.setPlaceholderText("Find Khmer or English…")
-        self.find_box.setClearButtonEnabled(True)
-        self.find_box.setFixedWidth(240)
-        self.find_box.returnPressed.connect(self.find_next)
-        self.find_icon = self.find_box.addAction(QIcon(), QLineEdit.LeadingPosition)
-        tb.addWidget(self.find_box)
-        f = QAction(self)
-        f.setShortcut(QKeySequence.Find)
-        f.triggered.connect(lambda: (self.find_box.setFocus(), self.find_box.selectAll()))
-        self.addAction(f)
+
+        # buttons with a label beside the icon: icons only when the window is too narrow for them
+        self._labeled = [b for b in tb.findChildren(QToolButton)
+                         if b.toolButtonStyle() == Qt.ToolButtonTextBesideIcon]
+        self._compact = False
+        tb.installEventFilter(self)
 
         # second row: text style
         self.addToolBarBreak()
@@ -1684,9 +1777,7 @@ class MainWindow(QMainWindow):
         self.fit_act = a("Fit Width", self.fit_width)
         self.full_act = a("Full Screen", self.toggle_full_screen, None, "F11",
                           "Fill the whole screen (F11 again to leave)")
-        self.find_act = a("Find…", lambda: (self.find_box.setFocus(), self.find_box.selectAll()))
-        self.find_act.setShortcut("")  # Ctrl+F is already on another action; just show it
-        self.find_act.setText("Find…\tCtrl+F")
+        self.find_act = a("Find…", self.open_find, None, QKeySequence.Find, "Find text in the document")
 
         def menu(title, items):
             m = mb.addMenu(title)
@@ -2140,7 +2231,10 @@ class MainWindow(QMainWindow):
         app.setStyleSheet(T.stylesheet(t))
         for w, name in self._icons:
             w.setIcon(T.icon(name, t))
-        self.find_icon.setIcon(T.icon("search", t))
+        self.find_bar.set_theme(t)
+        ext = self.main_bar.findChild(QToolButton, "qt_toolbar_ext_button")
+        if ext:  # (Qt's own arrow doesn't show with the app's style)
+            ext.setIcon(T.icon("next", t))
         for i in range(self.tab_bar.count()):
             self.tab_bar.tabButton(i, QTabBar.RightSide).setIcon(T.icon("close", t))
         self.canvas.theme = t
@@ -2162,7 +2256,9 @@ class MainWindow(QMainWindow):
             a.setEnabled(on)
         for w in self._nav + self._nav_gaps:
             w.setVisible(on)
-        self.find_box.setEnabled(on)
+        self.find_act.setEnabled(on)
+        if not on:
+            self.find_bar.reset()
         self.stack.setCurrentIndex(1 if on else 0)  # (also leaves Organize Pages)
 
     def _toggle_sidebar(self):
@@ -2413,7 +2509,8 @@ class MainWindow(QMainWindow):
             for i, ic in enumerate(st["thumbs"]):
                 self.thumbs.item(i).setIcon(ic)
             self._thumb_queue = st["thumb_queue"]
-        self.find_box.setText("")
+        self.find_bar.reset()
+        self._find_query, self.find_pos = "", -1
         self.render()
         self._refresh_undo_actions()
         if st:
@@ -2575,6 +2672,8 @@ class MainWindow(QMainWindow):
         self.canvas.loading = False
         self.canvas.set_page(qpix, scale, lines, paras, pics, annots, fields)
         self._shown_page = (self.doc, self.page_no)
+        if self._find_scroll:
+            QTimer.singleShot(0, self._scroll_to_hit)  # (once the page is laid out)
         if key and self.canvas.mode == "select":
             self.canvas.selected = next((p for p in self.canvas.paras + self.canvas.pics
                                          if self._key(p)[0] == key[0] and abs(self._key(p)[1] - key[1]) < 2
@@ -2621,7 +2720,27 @@ class MainWindow(QMainWindow):
             pw = self.doc[self.page_no].rect.width * SCREEN_DPI / 72
             self.set_zoom((self.scroll.viewport().width() - 64) / pw)
 
+    def _fit_toolbar(self):
+        """Labels off when the toolbar can't show every button with them (a
+        narrow window, or Windows display scaling at 125% or more), so no button
+        ends up hidden behind the toolbar's overflow arrow; back on when they fit."""
+        tb = self.main_bar
+        if not self._compact:
+            if tb.sizeHint().width() > tb.width():
+                self._labels_width = tb.sizeHint().width()
+                self._compact = True
+                for b in self._labeled:
+                    b.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        elif tb.width() >= getattr(self, "_labels_width", 0):
+            self._compact = False
+            for b in self._labeled:
+                b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
     def eventFilter(self, obj, e):
+        if obj is getattr(self, "main_bar", None) and e.type() == QEvent.Resize:
+            QTimer.singleShot(0, self._fit_toolbar)
+        if obj is getattr(self, "_find_area", None) and e.type() == QEvent.Resize and self.find_bar.isVisible():
+            self.find_bar.place()
         if obj is self.scroll.viewport() and e.type() == QEvent.Wheel:
             if e.modifiers() & Qt.ControlModifier:
                 self.set_zoom(self.zoom * (1.1 if e.angleDelta().y() > 0 else 1 / 1.1))
@@ -3535,22 +3654,60 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Converted {total} line{'s' if total != 1 else ''} to Unicode.", 6000)
 
     # ---- search ---------------------------------------------------------
+    def open_find(self):
+        if self.doc:
+            self.find_bar.open()
+
     def find_next(self):
-        q = self.find_box.text().strip()
-        if not self.doc or not q:
-            self.search_hits = []
-            self.render()
-            return
-        self.search_hits = [(i, r) for i in range(self.doc.page_count) for r in search(self.doc[i], q)]
+        self.find_step(1)
+
+    def _find_text(self, q: str):
+        """The Find text changed: find every match, and go to the first one from this page on."""
+        self._find_query = q
+        self.search_hits = [(i, r) for i in range(self.doc.page_count) for r in search(self.doc[i], q)] \
+            if self.doc and q else []
+        self.find_pos = -1
         if not self.search_hits:
-            self.statusBar().showMessage(f"“{q}” not found")
+            self.find_bar.count.setText("No results" if q else "")
+            self.canvas.current_hit = None
             self.render()
             return
-        pages = sorted({n for n, _ in self.search_hits})
-        nxt = next((n for n in pages if n > self.page_no), pages[0]) if self.page_no in pages and len(pages) > 1 \
-            else (self.page_no if self.page_no in pages else pages[0])
-        self.page_no = nxt
-        self.statusBar().showMessage(f"{len(self.search_hits)} match(es) on {len(pages)} page(s)")
+        self.find_pos = next((k for k, (n, _) in enumerate(self.search_hits) if n >= self.page_no), 0)
+        self._show_hit()
+
+    def find_step(self, d: int):
+        q = self.find_bar.edit.text().strip()
+        if not self.doc:
+            return
+        if q != self._find_query or not self.search_hits:
+            self._find_text(q)
+            return
+        self.find_pos = (self.find_pos + d) % len(self.search_hits)
+        self._show_hit()
+
+    def _show_hit(self):
+        n, r = self.search_hits[self.find_pos]
+        self.find_bar.count.setText(f"{self.find_pos + 1} of {len(self.search_hits)}")
+        self.canvas.current_hit = r
+        self._find_scroll = (n, r)
+        if n != self.page_no:
+            self.goto(n)
+        else:
+            self.render()
+            self._scroll_to_hit()
+
+    def _scroll_to_hit(self):
+        if not self._find_scroll or self._find_scroll[0] != self.page_no or self.canvas.loading:
+            return
+        _, r = self._find_scroll
+        self._find_scroll = None
+        c, s = self.canvas, self.canvas.scale
+        pos = c.mapTo(self.scroll.widget(), QPoint(int(r.x0 * s), int(r.y0 * s)))
+        self.scroll.ensureVisible(pos.x(), pos.y(), 60, 120)
+
+    def _find_closed(self):
+        self.search_hits, self.find_pos, self._find_query = [], -1, ""
+        self.canvas.current_hit = None
         self.render()
 
     # ---- saving ---------------------------------------------------------
