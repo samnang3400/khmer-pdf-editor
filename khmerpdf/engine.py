@@ -56,15 +56,17 @@ class Glyph:
 class KhmerFont:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        self.data = self.path.read_bytes()
-        self.face = hb.Face(self.data)
+        from .fontindex import font_file
+        file, index = font_file(str(path))  # 'cambria.ttc#0': one font of a collection
+        self.data = Path(file).read_bytes()
+        self.face = hb.Face(self.data, index)
         self.hb_font = hb.Font(self.face)
         self.upem = self.face.upem
         ext = self.hb_font.get_font_extents("ltr")
         self.ascender = ext.ascender
         self.descender = ext.descender  # negative
         self.line_gap = ext.line_gap
-        digest = hashlib.sha1(self.data).hexdigest()[:8]
+        digest = hashlib.sha1(self.data + (f"#{index}".encode() if index else b"")).hexdigest()[:8]
         self.digest = digest  # stable per font file; names its glyph XObjects
 
     @property

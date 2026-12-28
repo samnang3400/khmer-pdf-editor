@@ -50,7 +50,13 @@ Lines written by the app also store their own text, font, size and colour, so ed
   Century Gothic, Garamond... on Windows, and their free look-alikes on Linux (Liberation Sans/Serif/Mono,
   Carlito, Caladea, Gelasio, DejaVu, Noto...). English text in a PDF is edited in its own font, or on Linux
   in the look-alike with the same letter widths (Arial → Liberation Sans, Calibri → Carlito, Times New Roman →
-  Liberation Serif). Bold uses the font's bold file. Khmer typed in an English font is drawn in Khmer OS
+  Liberation Serif). Bold uses the font's bold file. Khmer typed in an English font is drawn in Khmer OS.
+  **Any font installed on the computer** is found by the name the PDF uses for it (Montserrat-SemiBold,
+  MyriadPro-It, Arial,Bold...), in the PDF's own weight and style, and added to the font list; fonts in
+  collections (.ttc, like Windows' Cambria) too. The list of installed fonts is made in the background after
+  start and kept between runs (only new or changed font files are read again). When the PDF's font isn't
+  installed, English text is edited in the closest installed font of the same kind (serif like Times New Roman,
+  sans serif like Arial, or monospaced like Courier New), and the status bar says which font to install
 - **Paragraphs**: lines that flow on (same font and size, regular spacing, aligned edges) are edited
   as one paragraph and re-wrapped inside its width; justified paragraphs stay justified. Text added
   with the app keeps its exact paragraph. A line starting with a bullet or number (`-`, `•`, `1.`, `១.`,
@@ -197,6 +203,7 @@ Code map:
 - `khmerpdf/combine.py`: Combine Files into PDF (the window and joining the files)
 - `khmerpdf/images.py`: pictures to PDF pages
 - `khmerpdf/export.py`: Save As Picture or Text (pages to pictures, SVG, text)
+- `khmerpdf/fontindex.py`: every installed font, found by the names PDFs use; the closest kind when one is missing
 - `khmerpdf/compress.py`, `compress_window.py`: Reduce File Size (the work, in a helper process; the window)
 - `khmerpdf/reduce_files.py`: right-click PDFs → Reduce file size (`--reduce`)
 - `khmerpdf/protect.py`: Protect with Password / Remove Password

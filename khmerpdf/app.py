@@ -36,6 +36,7 @@ from . import helpers as HP
 from . import pagework as PW
 from . import images as I
 from . import export as X
+from . import fontindex as FI
 from . import compress as Z
 from . import pagetools as PT
 from . import protect as PR
@@ -123,11 +124,12 @@ class Fonts:
                 if "Bold" in styles:
                     register_font(f"{fam} Bold", styles["Bold"])
 
-    def add(self, name: str, path: str) -> str:
-        fid = QFontDatabase.addApplicationFont(path)
+    def add(self, name: str, path: str, family: str = "") -> str:
+        """Offer a font. `family`: its Qt family, for a font in a collection (.ttc) that has several."""
+        fid = QFontDatabase.addApplicationFont(FI.font_file(path)[0])
         fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
         self.paths[name] = path
-        self.families[name] = fams[0] if fams else "Sans Serif"
+        self.families[name] = family if family in fams else fams[0] if fams else "Sans Serif"
         register_font(name, path)
         return name
 
@@ -151,13 +153,34 @@ class Fonts:
                 name = self.add(p.stem.replace("-", " "), str(p))
                 self.added.append(name)
                 return name
-        # English fonts by family ('TimesNewRomanPS-BoldMT' -> Times New Roman), or their look-alike
+        # English fonts by family ('TimesNewRomanPS-BoldMT' -> Times New Roman)
         fam = latin_key(pdf_font)
-        if fam:
-            name = next((n for n in self.latin if norm_font_name(n) == fam), None)
-            same = next((f for f in LATIN_EQUIVALENTS.get(fam, ()) if f in self.latin), None)
-            return name or same
-        return None
+        name = next((n for n in self.latin if norm_font_name(n) == fam), None) if fam else None
+        if name:
+            return name
+        # any font installed on this computer, by the name the PDF uses for it (Montserrat-SemiBold...)
+        entry = FI.find(pdf_font)
+        if entry:
+            return self.add_installed(entry)
+        # else a look-alike with the same letter widths (Calibri -> Carlito)
+        return next((f for f in LATIN_EQUIVALENTS.get(fam, ()) if f in self.latin), None) if fam else None
+
+    def add_installed(self, e: "FI.Entry") -> str:
+        """Offer an installed font a PDF uses (it goes in the font list too). A regular, bold or italic
+        font is offered as its family, with the family's bold file for bold text; another weight
+        (Light, SemiBold, Condensed...) as that very font."""
+        styles = FI.index().styles(e.family)
+        if FI.key(e.style) in ("regular", "bold", "italic", "bolditalic", "book", "normal", "roman", "oblique",
+                               "boldoblique") and "Regular" in styles:
+            name, path = e.family, styles["Regular"]
+        else:
+            name, path = e.full, e.path
+        if name not in self.paths:
+            self.add(name, path, e.family)
+            self.added.append(name)
+        if name == e.family and "Bold" in styles:
+            register_font(f"{name} Bold", styles["Bold"])
+        return name
 
     def qfont(self, name: str, px: float) -> QFont:
         f = QFont(self.families.get(name, "Sans Serif"))
@@ -1497,6 +1520,8 @@ class MainWindow(QMainWindow):
         self._update_box: QProgressDialog | None = None
         self._update_cancel = False
         QTimer.singleShot(8000, self._auto_check_updates)   # after the window is up, in the background
+        # the installed fonts, so a PDF's English font is found at once on the first click (see fontindex.py)
+        QTimer.singleShot(3000, lambda: threading.Thread(target=FI.index, daemon=True).start())
 
     # ---- UI -------------------------------------------------------------
     def _act(self, text, slot, icon=None, shortcut=None, tip=None, tb=None, checkable=False):
@@ -2921,8 +2946,37 @@ class MainWindow(QMainWindow):
             self.font_box.blockSignals(False)
         return name
 
-    def _font_for(self, pdf_font: str) -> str:
-        return self._find_font(pdf_font) or self.default_font
+    def _font_for(self, pdf_font: str, text: str = "") -> str:
+        return self._find_font(pdf_font) or self._stand_in(pdf_font, text)
+
+    def _stand_in(self, pdf_font: str, text: str = "") -> str:
+        """The font for text whose own font isn't on this computer: for English text the closest
+        installed English font (serif, sans serif or monospaced, like the PDF's), else the default."""
+        if not text.strip() or any("\u1780" <= ch <= "\u17ff" or "\u19e0" <= ch <= "\u19ff" for ch in text):
+            return self.default_font
+        page = self.doc[self.page_no] if self.doc else None
+        kind = FI.kind(pdf_font, self.doc, page)
+        return next((f for f in FI.FALLBACKS[kind] if f in self.fonts.latin), None) or self.default_font
+
+    @staticmethod
+    def _whole_style(runs: list, text: str, pdf_font: str, font: str) -> list:
+        """A line or paragraph all in one style has no runs: its bold or italic is only in the PDF font's
+        name ('Arial-BoldMT', 'Quicksand-Bold'). Edited in the family's regular font, it is bold or italic
+        text in that font (drawn with the family's bold file), not plain."""
+        from .styles import is_bold_name, is_italic_name
+        if runs or not text:
+            return runs
+        bold = is_bold_name(pdf_font) and not is_bold_name(font)
+        italic = is_italic_name(pdf_font) and not is_italic_name(font)
+        return [(text, Style(bold=bold, italic=italic))] if bold or italic else runs
+
+    def _missing_font_message(self, pdf_font: str, used: str) -> str:
+        """What the status bar says when the PDF's own font isn't on this computer."""
+        name = pdf_font.split("+", 1)[1] if pdf_font[6:7] == "+" else pdf_font  # without 'ABCDEF+'
+        if used == self.default_font:
+            return f"The PDF's font “{name}” isn't available; using {used}. Pick another font in the toolbar if you like."
+        return (f"The PDF's font “{name}” isn't installed on this computer, so the text is in {used}, the closest "
+                f"installed font. Install “{name}” to keep the PDF's own font.")
 
     def _selection_changed(self, para):
         self.delete_act.setEnabled(para is not None and self.canvas.mode == "select")
@@ -2949,7 +3003,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "This text can't be read from the PDF, so it can't be moved "
                                                     "or resized. Edit it and type its text first.")
             return False
-        name = font or self._font_for(para.first.font)
+        name = font or self._font_for(para.first.font, text)
         self._snapshot()
         try:
             write_paragraph(self.doc[self.page_no], para, text, font=load_font(self.fonts.paths[name]), **kw)
@@ -2961,8 +3015,7 @@ class MainWindow(QMainWindow):
         self._select_key = ("text", para.x + kw.get("dx", 0.0), first.baseline + kw.get("dy", 0.0))
         self._changed()
         if not self._find_font(first.font) and not first.xref:
-            self.statusBar().showMessage(f"The PDF's font “{first.font}” isn't available, so the text was "
-                                         f"redrawn in {name}.")
+            self.statusBar().showMessage(self._missing_font_message(first.font, name))
         elif scale != 1.0:
             self.statusBar().showMessage(f"Text size: {first.size * scale:.1f} pt")
         return True
@@ -3276,23 +3329,23 @@ class MainWindow(QMainWindow):
         font = self._find_font(para.first.font)
         self._edit_message(para, font)
         if not font:
-            font = self.default_font
+            font = self._stand_in(para.first.font, para.text)
             if not para.needs_check:
-                self.statusBar().showMessage(f"The PDF's font “{para.first.font}” isn't available; using {font}. "
-                                             "Pick another font in the toolbar if you like.")
+                self.statusBar().showMessage(self._missing_font_message(para.first.font, font))
         self._open_inline("para", para, block_rect(para), para.text, font, para.first.size,
-                          QColor.fromRgbF(*para.first.color), wrap=True, runs=para.runs)
+                          QColor.fromRgbF(*para.first.color), wrap=True,
+                          runs=self._whole_style(para.runs, para.text, para.first.font, font))
 
     def edit_line(self, line: TextLine):
         font = self._find_font(line.font)
         self._edit_message(line, font or line.font)
         if not font:
-            font = self.default_font
+            font = self._stand_in(line.font, "" if line.garbled else line.text)
             if line.font and not (line.needs_check or line.garbled or line.legacy):
-                self.statusBar().showMessage(f"The PDF's font “{line.font}” isn't available; using {font}. "
-                                             "Pick another font in the toolbar if you like.")
+                self.statusBar().showMessage(self._missing_font_message(line.font, font))
         self._open_inline("edit", line, line.rect, "" if line.garbled else line.text, font, line.size,
-                          QColor.fromRgbF(*line.color), wrap=False, runs=[] if line.garbled else line.runs)
+                          QColor.fromRgbF(*line.color), wrap=False,
+                          runs=[] if line.garbled else self._whole_style(line.runs, line.text, line.font, font))
 
     def _open_inline(self, kind, target, rect, text, font, size, color, wrap, runs=None):
         self._close_inline(save=True)
