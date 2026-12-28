@@ -439,3 +439,38 @@ def test_only_very_heavy_pages_take_the_fast_route():
     from khmerpdf import recover
     doc, page = _table_page()
     assert recover._drawing_size(page) < recover.HEAVY_PAGE
+
+
+# ---- Chrome with a web font in two parts (Google Fonts: a Khmer file and a Latin file) ---------------
+# Printed by Chrome from HTML using Battambang as two @font-face files with unicode-range, as Google
+# Fonts serves it: each part is embedded under the same name ('AAAAAA+Battambang-Bold',
+# 'BAAAAA+Battambang-Bold'), each numbering its glyphs its own way.
+SPLIT = Path(__file__).parent / "fixtures" / "chrome_battambang_split.pdf"
+
+
+def test_a_font_in_two_parts_is_read_part_by_part():
+    from khmerpdf.engine import text_lines
+    page = pymupdf.open(SPLIT)[0]
+    assert len({f[3] for f in page.get_fonts()}) == 4 and len({f[3][7:] for f in page.get_fonts()}) == 2
+    assert [ln.text for ln in text_lines(page)] == [
+        "សួស្ដីឆ្នាំថ្មី ២០២៧ Happy New Year!",
+        "ខ្ញុំព្យាយាមម្ដងទៀត ហើយអណ្ដើកតូចហែលទឹកលឿនជាងគេ! «ប្រាំ!» ថ្ងៃទី ១២ ខែមករា 2027.",
+        "ការរៀនសូត្រ ចិត្តល្អ ស្រឡាញ់គ្រួសារ។ Story 1, Lesson 2?",
+    ]
+    assert not any(ln.approx for ln in text_lines(page))
+
+
+def test_subscript_da_follows_the_pdfs_own_spelling():
+    from khmerpdf.recover import _subscript_da_as_in
+    assert _subscript_da_as_in("ម្តងទៀត ចិត្ត", "ម្ដង ចិត្ត") == "ម្ដងទៀត ចិត្ត"   # ត្ត stays
+    assert _subscript_da_as_in("ម្តង", "ម្តង ម្ដង") == "ម្តង"                     # both spellings: unchanged
+    assert _subscript_da_as_in("ម្តង", "") == "ម្តង"
+
+
+def test_the_part_a_glyph_comes_from():
+    from khmerpdf.recover import _part_of
+    khmer = ({77: "ម", 80: "ុ"}, 347, "khmer")
+    latin = ({41: "o", 54: "1", 85: " "}, 86, "latin")
+    assert _part_of([khmer, latin], 41, "o")[2] == "latin"
+    assert _part_of([khmer, latin], 77, "ម")[2] == "khmer"
+    assert _part_of([khmer, latin], 120, "�")[2] == "khmer"   # a cluster: the part that has the glyph
