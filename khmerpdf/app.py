@@ -103,6 +103,10 @@ def block_rect(para) -> pymupdf.Rect:
 # --------------------------------------------------------------------------
 # Font registry: our engine fonts + the same files registered with Qt
 # --------------------------------------------------------------------------
+def _has_khmer(text: str) -> bool:
+    return any("\u1780" <= ch <= "\u17ff" or "\u19e0" <= ch <= "\u19ff" for ch in text or "")
+
+
 class Fonts:
     def __init__(self):
         self.paths: dict[str, str] = {}
@@ -137,10 +141,12 @@ class Fonts:
         """The font name for a Qt font family (the editor's text formats)."""
         return next((n for n, f in self.families.items() if f == family), None)
 
-    def find(self, pdf_font: str) -> str | None:
+    def find(self, pdf_font: str, khmer: bool = False) -> str | None:
         """The font to edit a PDF's font with: one already offered, else the
         same font among those kept for reading PDFs (Google's Siemreap,
-        Kantumruy, Moul... in fonts/reference), which is then offered too."""
+        Kantumruy, Moul... in fonts/reference), which is then offered too.
+        `khmer`: for Khmer text, a font installed on this computer is used only if it has Khmer
+        letters (else the text is edited as before 0.7.17: in a Khmer font)."""
         if not pdf_font:
             return None
         name = match_font(self.paths, pdf_font)
@@ -160,7 +166,7 @@ class Fonts:
             return name
         # any font installed on this computer, by the name the PDF uses for it (Montserrat-SemiBold...)
         entry = FI.find(pdf_font)
-        if entry:
+        if entry and (entry.khmer or not khmer):
             return self.add_installed(entry)
         # else a look-alike with the same letter widths (Calibri -> Carlito)
         return next((f for f in LATIN_EQUIVALENTS.get(fam, ()) if f in self.latin), None) if fam else None
@@ -2937,22 +2943,52 @@ class MainWindow(QMainWindow):
             return "annot", item.rect.x0, item.rect.y0
         return "text", item.x, item.first.baseline
 
-    def _find_font(self, pdf_font: str) -> str | None:
+    def _find_font(self, pdf_font: str, khmer: bool = False) -> str | None:
         """Fonts.find, adding a newly found font to the toolbar's list."""
-        name = self.fonts.find(pdf_font)
+        name = self.fonts.find(pdf_font, khmer)
         while self.fonts.added:
             self.font_box.blockSignals(True)
             self.font_box.insertItem(self.font_box.count() - 1, self.fonts.added.pop(0))
             self.font_box.blockSignals(False)
         return name
 
-    def _font_for(self, pdf_font: str, text: str = "") -> str:
-        return self._find_font(pdf_font) or self._stand_in(pdf_font, text)
+    def _font_for(self, pdf_font: str, text: str = "", runs=()) -> str:
+        return self._base_font(pdf_font, text, runs) or self._stand_in(pdf_font, text)
+
+    def _draws_khmer(self, name: str) -> bool:
+        """Has the font Khmer letters?"""
+        cache = self.__dict__.setdefault("_khmer_fonts", {})
+        if name not in cache:
+            try:
+                cache[name] = bool(load_font(self.fonts.paths[name]).hb_font.get_nominal_glyph(0x1780))
+            except Exception:
+                cache[name] = False
+        return cache[name]
+
+    def _base_font(self, pdf_font: str, text: str = "", runs=()) -> str | None:
+        """The font to edit text in: the PDF's own font (the font of its first piece, else of another
+        piece: a list's bullet in Symbol comes first). Khmer comes first: Khmer text is edited in a font
+        that has Khmer letters, the text's own Khmer font if any piece has one, else none (then the
+        default Khmer font). An installed font without Khmer letters is never used for Khmer text."""
+        khmer = _has_khmer(text)
+        names = list(dict.fromkeys([pdf_font] + [st.font for _, st in (runs or ()) if st.font]))
+        found = [n for n in (self._find_font(f, khmer) for f in names if f) if n]
+        if khmer:
+            return next((n for n in found if self._draws_khmer(n)), None) or (found[0] if found else None)
+        return found[0] if found else None
+
+    def _piece_font(self, pdf_font: str | None, text: str, base: str) -> str:
+        """The font for one piece (run) of edited text: its own, unless that can't draw its Khmer."""
+        khmer = _has_khmer(text)
+        name = self._find_font(pdf_font, khmer) if pdf_font else None
+        if not name or (khmer and not self._draws_khmer(name) and self._draws_khmer(base)):
+            return base
+        return name
 
     def _stand_in(self, pdf_font: str, text: str = "") -> str:
         """The font for text whose own font isn't on this computer: for English text the closest
         installed English font (serif, sans serif or monospaced, like the PDF's), else the default."""
-        if not text.strip() or any("\u1780" <= ch <= "\u17ff" or "\u19e0" <= ch <= "\u19ff" for ch in text):
+        if not text.strip() or _has_khmer(text):
             return self.default_font
         page = self.doc[self.page_no] if self.doc else None
         kind = FI.kind(pdf_font, self.doc, page)
@@ -3003,7 +3039,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "This text can't be read from the PDF, so it can't be moved "
                                                     "or resized. Edit it and type its text first.")
             return False
-        name = font or self._font_for(para.first.font, text)
+        name = font or self._font_for(para.first.font, text, para.runs)
         self._snapshot()
         try:
             write_paragraph(self.doc[self.page_no], para, text, font=load_font(self.fonts.paths[name]), **kw)
@@ -3014,7 +3050,7 @@ class MainWindow(QMainWindow):
         first, scale = para.first, kw.get("scale", 1.0)
         self._select_key = ("text", para.x + kw.get("dx", 0.0), first.baseline + kw.get("dy", 0.0))
         self._changed()
-        if not self._find_font(first.font) and not first.xref:
+        if not self._find_font(first.font, _has_khmer(text)) and not first.xref:
             self.statusBar().showMessage(self._missing_font_message(first.font, name))
         elif scale != 1.0:
             self.statusBar().showMessage(f"Text size: {first.size * scale:.1f} pt")
@@ -3326,22 +3362,25 @@ class MainWindow(QMainWindow):
         if len(para.lines) == 1:
             self.edit_line(para.first)
             return
-        font = self._find_font(para.first.font)
+        own = self._find_font(para.first.font, _has_khmer(para.text))
+        font = self._base_font(para.first.font, para.text, para.runs)
         self._edit_message(para, font)
         if not font:
             font = self._stand_in(para.first.font, para.text)
-            if not para.needs_check:
+            if not own and not para.needs_check:
                 self.statusBar().showMessage(self._missing_font_message(para.first.font, font))
         self._open_inline("para", para, block_rect(para), para.text, font, para.first.size,
                           QColor.fromRgbF(*para.first.color), wrap=True,
                           runs=self._whole_style(para.runs, para.text, para.first.font, font))
 
     def edit_line(self, line: TextLine):
-        font = self._find_font(line.font)
+        text = "" if line.garbled else line.text
+        own = self._find_font(line.font, _has_khmer(text))
+        font = self._base_font(line.font, text, [] if line.garbled else line.runs)
         self._edit_message(line, font or line.font)
         if not font:
-            font = self._stand_in(line.font, "" if line.garbled else line.text)
-            if line.font and not (line.needs_check or line.garbled or line.legacy):
+            font = self._stand_in(line.font, text)
+            if line.font and not own and not (line.needs_check or line.garbled or line.legacy):
                 self.statusBar().showMessage(self._missing_font_message(line.font, font))
         self._open_inline("edit", line, line.rect, "" if line.garbled else line.text, font, line.size,
                           QColor.fromRgbF(*line.color), wrap=False,
@@ -3390,7 +3429,7 @@ class MainWindow(QMainWindow):
                                                        QColor(color).blueF())))
         self._style_inline()
         base = QColor(color)
-        resolved = [(t, Style((self._find_font(st.font) if st.font else None) or font, st.bold, st.italic,
+        resolved = [(t, Style(self._piece_font(st.font, t, font), st.bold, st.italic,
                               tuple(st.color) if st.color else (base.redF(), base.greenF(), base.blueF())))
                     for t, st in (runs if runs and kind != "field" else [(text, Style())])]
         ed.set_runs(resolved, self._family_of, size * s)
