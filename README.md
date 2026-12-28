@@ -56,7 +56,10 @@ Lines written by the app also store their own text, font, size and colour, so ed
   collections (.ttc, like Windows' Cambria) too. The list of installed fonts is made in the background after
   start and kept between runs (only new or changed font files are read again). When the PDF's font isn't
   installed, English text is edited in the closest installed font of the same kind (serif like Times New Roman,
-  sans serif like Arial, or monospaced like Courier New), and the status bar says which font to install
+  sans serif like Arial, or monospaced like Courier New), and the status bar says which font to install.
+  Khmer comes first: Khmer text is only edited in an installed font that has Khmer letters (else in a Khmer
+  font, as always), and legacy Khmer fonts (Limon, ABC...) and symbol fonts (Wingdings, Symbol) are never used
+  to edit in, even when installed
 - **Paragraphs**: lines that flow on (same font and size, regular spacing, aligned edges) are edited
   as one paragraph and re-wrapped inside its width; justified paragraphs stay justified. Text added
   with the app keeps its exact paragraph. A line starting with a bullet or number (`-`, `•`, `1.`, `១.`,

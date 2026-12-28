@@ -14,7 +14,12 @@ font by font as 'file.ttc#N'.
 When the PDF's font isn't installed, `kind` says whether it is a serif, sans
 serif or monospaced font (from its name, else the PDF's own font flags), so
 English text can be edited in the closest installed font rather than a Khmer
-one. No Qt here."""
+one.
+
+Only ordinary text fonts are offered: not legacy Khmer fonts (Limon, ABC...: Khmer
+shapes in place of Latin letters), nor symbol fonts (Wingdings, Symbol: pictures
+or Greek in place of letters), which PDFs name too (a list's bullet, a legacy
+document) and which would turn the text into the wrong letters. No Qt here."""
 from __future__ import annotations
 
 import json
@@ -28,7 +33,7 @@ from pathlib import Path
 import uharfbuzz as hb
 
 SUFFIXES = (".ttf", ".otf", ".ttc", ".otc")
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: Entry.text
 
 
 @dataclass(frozen=True)
@@ -38,6 +43,22 @@ class Entry:
     style: str    # 'SemiBold Italic'
     ps: str       # PostScript name: 'Montserrat-SemiBoldItalic'
     full: str     # 'Montserrat SemiBold Italic'
+    text: bool = True  # has real letters (A-Z, a-z by Unicode): not a symbol font such as Wingdings
+    khmer: bool = False  # has Khmer letters
+
+
+# symbol fonts by family, besides those found by their letters (cmap)
+_SYMBOL_FAMILIES = {"symbol", "wingdings", "wingdings2", "wingdings3", "webdings", "zapfdingbats", "dingbats",
+                    "itczapfdingbats", "marlett", "mtextra", "bookshelfsymbol7", "msreferencespecialty",
+                    "standardsymbolsps", "opensymbol"}
+
+
+def usable(e: Entry) -> bool:
+    """A font to edit text in: an ordinary text font, not a symbol font or a legacy Khmer font."""
+    from .legacy import legacy_family
+    if not e.text or key(e.family) in _SYMBOL_FAMILIES or key(e.ps) in _SYMBOL_FAMILIES:
+        return False
+    return not any(legacy_family(n) for n in (e.family, e.ps, e.full) if n)
 
 
 def key(s: str) -> str:
@@ -77,11 +98,14 @@ def read(path: Path) -> list[Entry]:
             style = face.get_name(17) or face.get_name(2) or "Regular"
             ps = face.get_name(6) or ""
             full = face.get_name(4) or f"{family} {style}"
+            chars = face.unicodes
+            text = all(ord(c) in chars for c in "AZaz")  # a symbol font's are at U+F041... or are pictures
+            khmer = 0x1780 in chars and 0x17D2 in chars
         except Exception:
             continue
         if family and face.glyph_count > 1:
             out.append(Entry(f"{path}#{i}" if collection else str(path), family.strip(), style.strip(),
-                             ps.strip(), full.strip()))
+                             ps.strip(), full.strip(), text, khmer))
     return out
 
 
@@ -144,6 +168,7 @@ class Index:
     """Installed fonts by PostScript name, full name and family."""
 
     def __init__(self, entries: list[Entry]):
+        entries = [e for e in entries if usable(e)]
         self.entries = entries
         self.by_ps: dict[str, Entry] = {}
         self.by_full: dict[str, Entry] = {}
@@ -156,9 +181,10 @@ class Index:
 
     def find(self, pdf_font: str) -> Entry | None:
         """The installed font a PDF's font name means, in its weight and style if installed."""
+        from .legacy import legacy_family
         name = re.sub(r"^[A-Z]{6}\+", "", pdf_font or "").strip()
-        if not name:
-            return None
+        if not name or legacy_family(name) or key(name) in _SYMBOL_FAMILIES:
+            return None  # a legacy Khmer or symbol font: never edited in (see the top)
         k = key(name)
         bare = k[:-len("regular")] if k.endswith("regular") else k  # 'Foo-Regular' is often just 'Foo'
         for kk in (k, bare, bare + "regular"):

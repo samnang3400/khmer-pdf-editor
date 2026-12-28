@@ -198,3 +198,102 @@ def test_english_text_in_a_missing_font_gets_the_closest_installed_kind(tmp_path
     finally:
         w.dirty = False
         w.close()
+
+
+# ---- Khmer first: legacy Khmer fonts and symbol fonts are never used to edit in --------------------------
+def test_legacy_khmer_and_symbol_fonts_are_not_offered():
+    ix = FI.Index([E("Limon S1", "Regular", "LimonS1"), E("ABC-TEXT-05", "Regular", "ABC-TEXT-05"),
+                   E("Wingdings", "Regular", "Wingdings-Regular"), E("Symbol", "Regular", "SymbolMT"),
+                   FI.Entry("p.ttf", "Pictures", "Regular", "Pictures", "Pictures", text=False),
+                   E("Arial", "Regular", "ArialMT")])
+    for pdf in ("ABCDEF+LimonS1", "Limon S1", "ABC-TEXT-05", "Wingdings", "Wingdings-Regular", "Symbol",
+                "SymbolMT", "Pictures"):
+        assert ix.find(pdf) is None, pdf
+    assert ix.find("ArialMT").family == "Arial"
+
+
+def _symbol_font(src, dst):
+    """A font whose letters are at U+F041... (a Windows symbol font's cmap, as Wingdings and Symbol have)."""
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables._c_m_a_p import cmap_format_4
+    f = TTFont(str(src))
+    best = f.getBestCmap()
+    t = cmap_format_4(4)
+    t.platformID, t.platEncID, t.language = 3, 0, 0
+    t.cmap = {0xF000 + c: g for c, g in best.items() if 0x20 <= c <= 0xFF}
+    f["cmap"].tables = [t]
+    f.save(str(dst))
+    return dst
+
+
+def test_a_symbol_font_is_read_as_not_a_text_font(tmp_path):
+    sym = _symbol_font(REGULAR, tmp_path / "Pictos.ttf")
+    assert [e.text for e in FI.read(sym)] == [False]
+    assert [e.text for e in FI.read(REGULAR)] == [True]
+    assert FI.Index(FI.scan([tmp_path], tmp_path / "c.json")).find("Battambang") is None
+
+
+def _latin_only(src, dst, family):
+    """An English font: a copy of a font without its Khmer letters, under another name."""
+    from fontTools import subset
+    opts = subset.Options()
+    opts.name_IDs = ["*"]
+    sub = subset.Subsetter(opts)
+    from fontTools.ttLib import TTFont
+    f = TTFont(str(src))
+    sub.populate(unicodes=range(0x20, 0x7F))
+    sub.subset(f)
+    f.save(str(dst))
+    return _renamed(dst, dst, family, "Regular")
+
+
+def test_text_in_an_installed_legacy_khmer_font_is_edited_in_a_khmer_font(tmp_path, monkeypatch):
+    fonts = tmp_path / "installed"
+    fonts.mkdir()
+    limon = _renamed(REGULAR, fonts / "LimonS1.ttf", "Limon S1", "Regular")   # installed, as on many PCs
+    monkeypatch.setattr(FI, "_index", FI.Index(FI.scan([fonts], tmp_path / "cache.json")))
+    w = _window(tmp_path, limon, "sYsþI")
+    try:
+        _edit_first_line(w)
+        assert w.cur_font == w.default_font and "Limon" not in w.cur_font
+    finally:
+        w.dirty = False
+        w.close()
+
+
+def test_khmer_text_is_never_edited_in_an_installed_font_without_khmer(tmp_path, monkeypatch):
+    """The PDF's Khmer text is in 'Zentrum'; the Zentrum installed here is English only. The text is
+    edited in a Khmer font (as before 0.7.17), not in that Zentrum with its Khmer in another font."""
+    fonts = tmp_path / "installed"
+    fonts.mkdir()
+    _latin_only(REGULAR, fonts / "Zentrum-Regular.ttf", "Zentrum")
+    monkeypatch.setattr(FI, "_index", FI.Index(FI.scan([fonts], tmp_path / "cache.json")))
+    assert FI.find("Zentrum-Regular").khmer is False
+    in_pdf = _renamed(REGULAR, tmp_path / "Zentrum-Khmer.ttf", "Zentrum", "Regular")
+    w = _window(tmp_path, in_pdf, "សួស្តី ឆ្នាំថ្មី")
+    try:
+        line = w.canvas.lines[0]
+        assert "Zentrum" in line.font
+        _edit_first_line(w)
+        assert w._draws_khmer(w.cur_font) and w.cur_font != "Zentrum"
+        assert w._piece_font(line.font, "ខ្មែរ", w.cur_font) == w.cur_font
+        w._close_inline(save=False)
+        # English text in that font still gets the installed Zentrum
+        assert w._base_font(line.font, "Hello") == "Zentrum"
+    finally:
+        w.dirty = False
+        w.close()
+
+
+def test_an_installed_khmer_font_is_used_for_khmer_text(tmp_path, monkeypatch):
+    fonts = tmp_path / "installed"
+    fonts.mkdir()
+    khmer = _renamed(REGULAR, fonts / "Sopheap-Regular.ttf", "Sopheap", "Regular")
+    monkeypatch.setattr(FI, "_index", FI.Index(FI.scan([fonts], tmp_path / "cache.json")))
+    w = _window(tmp_path, khmer, "សួស្តី ឆ្នាំថ្មី")
+    try:
+        _edit_first_line(w)
+        assert w.cur_font == "Sopheap"
+    finally:
+        w.dirty = False
+        w.close()
