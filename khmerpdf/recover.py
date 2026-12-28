@@ -818,7 +818,70 @@ def _identify(doc: pymupdf.Document, xref: int, preferred: str | None, gids: lis
     return None
 
 
-def page_decoders(page: pymupdf.Page) -> dict[str, MappedDecoder]:
+def _to_unicode(doc: pymupdf.Document, xref: int) -> dict[int, str]:
+    """A font's ToUnicode map: character code (a glyph ID, for Identity-H) -> text."""
+    cache = doc.__dict__.setdefault("_khmerpdf_tounicode", {}) if hasattr(doc, "__dict__") else {}
+    if xref in cache:
+        return cache[xref]
+    m: dict[int, str] = {}
+    try:
+        t, v = doc.xref_get_key(xref, "ToUnicode")
+        if t == "xref":
+            cmap = doc.xref_stream(int(v.split()[0])).decode("latin-1")
+
+            def text(h: str) -> str:
+                return bytes.fromhex(h).decode("utf-16-be", "replace")
+            for blk in re.findall(r"beginbfchar(.*?)endbfchar", cmap, re.S):
+                for a, b in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>", blk):
+                    m[int(a, 16)] = text(b)
+            for blk in re.findall(r"beginbfrange(.*?)endbfrange", cmap, re.S):
+                for a, b, rest in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(\[[^\]]*\]|<[0-9A-Fa-f]*>)",
+                                             blk):
+                    lo, hi = int(a, 16), int(b, 16)
+                    if rest.startswith("["):
+                        for i, h in enumerate(re.findall(r"<([0-9A-Fa-f]*)>", rest)):
+                            m[lo + i] = text(h)
+                    elif hi - lo < 65536:
+                        first = text(rest[1:-1])
+                        for i in range(hi - lo + 1):
+                            m[lo + i] = first[:-1] + chr(ord(first[-1]) + i) if first else ""
+    except Exception:
+        m = {}
+    cache[xref] = m
+    return m
+
+
+class Decoders(dict):
+    """The page's decoders by normalised font name; `split` holds the fonts a
+    PDF embeds in several parts under one name. Chrome and Skia put a font's
+    Khmer glyphs in one subset and its Latin letters and digits in another
+    ('AAAAAA+Battambang-Bold', 'BAAAAA+Battambang-Bold'), each numbering its
+    glyphs its own way, and the glyph trace names both alike: each glyph is
+    read with the part it came from, which its text in that part's ToUnicode
+    map says."""
+
+    def __init__(self):
+        super().__init__()
+        self.split: dict[str, list[tuple[dict[int, str], int, "MappedDecoder | None"]]] = {}
+
+    def for_char(self, key: str, gid: int, uni: str) -> "MappedDecoder | None":
+        parts = self.split.get(key)
+        if not parts:
+            return self.get(key)
+        return _part_of(parts, gid, uni)[2]
+
+
+def _part_of(parts: list, gid: int, uni: str):
+    """The part (ToUnicode map, glyph count, ...) a glyph comes from: the one that maps it to its text;
+    when none or several do (Chrome writes U+FFFD for a Khmer cluster), the largest that has the glyph."""
+    fits = [p for p in parts if uni and p[0].get(gid, "")[:1] == uni[:1]]
+    if len(fits) == 1:
+        return fits[0]
+    pool = [p for p in (fits or parts) if gid < p[1]] or fits or parts
+    return max(pool, key=lambda p: p[1])
+
+
+def page_decoders(page: pymupdf.Page) -> Decoders:
     """Decoders for this page's embedded fonts, keyed by normalised font name."""
     doc = page.parent
     cache = getattr(doc, "_khmerpdf_decoders", None)
@@ -830,15 +893,30 @@ def page_decoders(page: pymupdf.Page) -> dict[str, MappedDecoder]:
             pass
     refs = reference_fonts()
     gids_by_key: dict[str, set[int]] = {}
+    chars_by_key: dict[str, set[tuple[int, str]]] = {}  # (glyph, text): which part of a split font it is in
     for sp in page.get_texttrace():
         # (Chrome and Skia write one span per cluster: a ligature such as ណា
         # may be a span of its own whose only character is U+FFFD)
         if any(0x1780 <= c[0] <= 0x17FF for c in sp["chars"]) or any(
                 0x0180 <= c[0] <= 0x024F or 0xE000 <= c[0] <= 0xF8FF or c[0] == 0xFFFD for c in sp["chars"]):
             gids_by_key.setdefault(_norm(sp["font"]), set()).update(c[1] for c in sp["chars"] if c[1] > 0)
-    out: dict[str, MappedDecoder] = {}
+            chars_by_key.setdefault(_norm(sp["font"]), set()).update(
+                (c[1], chr(c[0]) if c[0] > 0 else "") for c in sp["chars"] if c[1] > 0)
+    out = Decoders()
     fonts = page.get_fonts(full=True)
     page_keys = {_norm(f[3]) for f in fonts}
+    by_name: dict[str, list[int]] = {}
+    for xref, _ext, _ftype, basefont, *_ in fonts:
+        by_name.setdefault(_norm(basefont), []).append(xref)
+    parts: dict[int, tuple] = {}  # xref -> (ToUnicode map, glyph count), for split fonts
+    for name, xrefs in by_name.items():
+        if len(xrefs) > 1:
+            for x in xrefs:
+                try:
+                    count = hb.Face(doc.extract_font(x)[3]).glyph_count
+                except Exception:
+                    count = 0
+                parts[x] = (_to_unicode(doc, x), count)
     for xref, _ext, _ftype, basefont, *_ in fonts:
         bkey = _norm(basefont)
         name_ref = refs.get(bkey)
@@ -853,6 +931,13 @@ def page_decoders(page: pymupdf.Page) -> dict[str, MappedDecoder]:
         if not keys:
             continue
         gids = sorted(set().union(*(gids_by_key[k] for k in keys)))
+        split = [x for x in by_name[bkey] if x in parts]
+        if xref in parts:  # only the glyphs of this part of the font
+            mine = [(parts[x][0], parts[x][1], x) for x in split]
+            gids = sorted({g for g, u in set().union(*(chars_by_key.get(k, set()) for k in keys))
+                           if _part_of(mine, g, u)[2] == xref})
+            if not gids:
+                continue
         try:
             if xref not in cache:
                 cache[xref] = _identify(doc, xref, name_ref, gids)
@@ -862,7 +947,20 @@ def page_decoders(page: pymupdf.Page) -> dict[str, MappedDecoder]:
             cache[xref] = None  # a font HarfBuzz can't read: show the PDF's own text
         if cache[xref]:
             for k in keys | {bkey}:
-                out[k] = cache[xref]
+                if xref in parts:
+                    out.split.setdefault(k, [])
+                    out.split[k] = [p for p in out.split[k] if p[3] != xref] + [
+                        (parts[xref][0], parts[xref][1], cache[xref], xref)]
+                    # the plain lookup: the part with the most glyphs (a split font's Khmer)
+                    best = max(out.split[k], key=lambda p: p[1])
+                    out[k] = best[2]
+                else:
+                    out[k] = cache[xref]
+    # a part that wasn't identified has no decoder: its glyphs keep the PDF's own text
+    for k, ps in out.split.items():
+        known = {p[3] for p in ps}
+        name = next((n for n, xs in by_name.items() if known & set(xs)), None)
+        out.split[k] = ps + [(parts[x][0], parts[x][1], None, x) for x in by_name.get(name, ()) if x not in known]
     return out
 
 
@@ -904,6 +1002,18 @@ def _decode_tokens(tokens: list[tuple[int, str, "MappedDecoder | None"]]) -> tup
         cur = d
         run.append((g, t, d))
     return "".join(out).replace("\xa0", " ").strip(), misses
+
+
+def _subscript_da_as_in(text: str, original: str) -> str:
+    """្ដ and ្ត are the same glyph in most fonts, so the decoder reads ្ត. Where the
+    PDF's own text (of the page) spells a cluster with ្ដ (ម្ដង, អណ្ដើក) and never
+    with ្ត, it is ្ដ."""
+    if "\u17d2\u178f" not in text:
+        return text
+    for base in {m for m in re.findall(r"([\u1780-\u17b3])\u17d2\u178f", text)}:
+        if base + "\u17d2\u178a" in original and base + "\u17d2\u178f" not in original:
+            text = text.replace(base + "\u17d2\u178f", base + "\u17d2\u178a")
+    return text
 
 
 def _visual_order(glyphs: list) -> list:
@@ -1138,7 +1248,9 @@ def _invisible_spaces(gl: list) -> list:
     SPACE; Distiller writes it as the font's space glyph and pulls the next
     letters back over it, and the text layer says " ". Judge by the page:
     a space that leaves no visible gap becomes U+200B again."""
-    boxes = sorted((g[2][0], g[2][2]) for g in gl if g[4].strip())
+    # (a mark drawn with no width belongs to the letter before it: Chrome puts ី and subscripts
+    # at the letter's end, where a following space starts, which isn't the next word)
+    boxes = sorted((g[2][0], g[2][2]) for g in gl if g[4].strip() and g[2][2] - g[2][0] > 0.01 * g[5])
     if not boxes:
         return gl
     out, spaces = [], []
@@ -1295,6 +1407,7 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
     """
     rules = rules if rules is not None else page_rules(page)
     decs = page_decoders(page)
+    split = getattr(decs, "split", {})  # fonts in several parts (see Decoders)
     glyphs = []  # (x, y, bbox, gid, text, size, font, color, decoder, (bold, italic, shape rect))
     seen: set[tuple] = set()  # Word draws bold text twice (fill, then outline) in the same place
     shapes = None
@@ -1306,7 +1419,8 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
             shapes = _text_shapes(page)
         if sp.get("type") == 3 and not shapes:
             continue  # an OCR layer or other hidden text
-        dec = decs.get(_norm(sp["font"]))
+        fkey = _norm(sp["font"])
+        dec = decs.get(fkey)
         col = tuple(sp["color"])[:3] if len(sp["color"]) >= 3 else (sp["color"][0],) * 3
         bold = bool(sp.get("flags", 0) & 16) or is_bold_name(sp["font"])
         italic = bool(sp.get("flags", 0) & 2) or is_italic_name(sp["font"])
@@ -1329,6 +1443,8 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
             style = (bold or shape is not None, italic, shape[0] if shape is not None else None)
             gcol = shape[1] if shape is not None else col
             uni = chr(c[0]) if c[0] > 0 else ""
+            if fkey in split:
+                dec = decs.for_char(fkey, c[1], uni)
             if uni == " " and dec is not None and c[1] >= 0 and _inked(dec.emb, c[1]):
                 # Word maps some letters (ណ in Khmer OS) to " " in the text layer;
                 # the outline says it is a letter, so let the decoder read it
@@ -1383,6 +1499,7 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
 
     # 3. decode each segment
     out: list[FoundLine] = []
+    page_text = None
     for seg in segments:
         gl = seg["glyphs"]
         raw = "".join(g[4] for g in gl).replace("\xa0", " ")
@@ -1405,6 +1522,13 @@ def find_lines(page: pymupdf.Page, skip_fonts: tuple[str, ...] = (),
             for order in (_visual_order(gl), gl):
                 candidates.append(_decode_tokens([(g[3] if g[8] else -1, g[4], g[8]) for g in order]))
             text = min(candidates, key=lambda c: c[1])[0]
+            if "\u17d2\u178f" in text:
+                if page_text is None:  # the PDF's own text (a glyph trace has U+FFFD for clusters)
+                    try:
+                        page_text = page.get_text()
+                    except Exception:
+                        page_text = ""
+                text = _subscript_da_as_in(text, page_text)
         approx = False
         if not legacy and text == original and looks_broken(original):
             repaired = repair_visual_order(_visual_order(gl))  # normalise logical-order streams first
