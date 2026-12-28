@@ -2,7 +2,7 @@
 ; Build:  iscc /DAppVersion=0.1.0 installer\khmerpdf.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.7.16"
+  #define AppVersion "0.7.17"
 #endif
 #define AppName "KhmerPDF Editor"
 #define AppExe "KhmerPDF.exe"
